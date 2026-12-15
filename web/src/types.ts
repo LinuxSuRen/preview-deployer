@@ -1,0 +1,78 @@
+export interface User {
+  id: number
+  username: string
+  role: 'admin' | 'user'
+}
+
+export interface Target {
+  id: number
+  name: string
+  kind: string
+  host: string
+  ssh_user: string
+  ssh_port: number
+  ssh_key_path: string
+  base_image: string
+  network: string
+  firmware_code: string
+  firmware_vars: string
+  work_dir: string
+  enabled: boolean
+}
+
+export interface Project {
+  id: number
+  name: string
+  repo_full_name: string
+  webhook_secret: string
+  target_id: number
+  deploy_mode: string
+  compose_file: string
+  image_repo: string
+  image_tag_template: string
+  preview_port: number
+  health_path: string
+  cpu: number
+  memory_mb: number
+  disk_gb: number
+  enabled: boolean
+}
+
+export interface Deployment {
+  id: number
+  project_id: number
+  pr_number: number
+  head_sha: string
+  head_ref: string
+  vm_name: string
+  vm_ip: string
+  image_ref: string
+  status: string
+  health_url: string
+  error: string
+  created_at: string
+  destroyed_at: string | null
+}
+
+export interface EventItem {
+  id: number
+  type: string
+  message: string
+  project_id: number | null
+  deployment_id: number | null
+  created_at: string
+}
+
+export interface Page<T> {
+  data: T[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface WebhookEndpoint {
+  id: number
+  url: string
+  events: string
+  enabled: boolean
+}

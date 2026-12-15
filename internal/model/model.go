@@ -1,0 +1,123 @@
+// Package model holds the persisted entities of preview-deployer.
+package model
+
+import "time"
+
+// Roles.
+const (
+	RoleAdmin = "admin"
+	RoleUser  = "user"
+)
+
+// Deployment states.
+const (
+	StatusPending      = "pending"
+	StatusProvisioning = "provisioning"
+	StatusDeploying    = "deploying"
+	StatusHealthy      = "healthy"
+	StatusFailed       = "failed"
+	StatusDestroying   = "destroying"
+	StatusDestroyed    = "destroyed"
+)
+
+// Deploy modes.
+const (
+	DeployModeCompose = "compose"
+)
+
+// User is an operator of preview-deployer.
+type User struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	Username     string    `gorm:"uniqueIndex;size:64" json:"username"`
+	PasswordHash string    `json:"-"`
+	Role         string    `gorm:"size:16;default:user" json:"role"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// Target is a VM provider endpoint, e.g. a libvirt host reachable over SSH.
+type Target struct {
+	ID         uint   `gorm:"primaryKey" json:"id"`
+	Name       string `gorm:"size:128" json:"name"`
+	Kind       string `gorm:"size:32;default:libvirt" json:"kind"`
+	Host       string `gorm:"size:128" json:"host"`
+	SSHUser    string `gorm:"size:64;default:deploy" json:"ssh_user"`
+	SSHPort    int    `gorm:"default:22" json:"ssh_port"`
+	SSHKeyPath string `gorm:"size:255" json:"ssh_key_path"`
+	BaseImage  string `gorm:"size:255" json:"base_image"`
+	Network    string `gorm:"size:64;default:default" json:"network"`
+	// FirmwareCode/FirmwareVars point at UEFI firmware on the host. aarch64
+	// hosts use AAVMF, x86 hosts use OVMF.
+	FirmwareCode string `gorm:"size:255;default:/usr/share/AAVMF/AAVMF_CODE.fd" json:"firmware_code"`
+	FirmwareVars string `gorm:"size:255;default:/usr/share/AAVMF/AAVMF_VARS.fd" json:"firmware_vars"`
+	// SSHKeyPath is copied into preview VMs so the deployer can reach them.
+	WorkDir   string    `gorm:"size:255;default:/home/deploy/preview-deployer" json:"work_dir"`
+	Enabled   bool      `gorm:"default:true" json:"enabled"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// Project is a GitHub repository watched for pull requests.
+type Project struct {
+	ID            uint   `gorm:"primaryKey" json:"id"`
+	Name          string `gorm:"size:128" json:"name"`
+	RepoFullName  string `gorm:"uniqueIndex;size:255" json:"repo_full_name"`
+	WebhookSecret string `gorm:"size:128" json:"webhook_secret"`
+	TargetID      uint   `json:"target_id"`
+	DeployMode    string `gorm:"size:16;default:compose" json:"deploy_mode"`
+	// ComposeFile is the path of docker-compose.yml inside the repository.
+	ComposeFile string `gorm:"size:255;default:docker-compose.yml" json:"compose_file"`
+	// ImageRepo is the registry repository CI pushes PR images to.
+	ImageRepo string `gorm:"size:255" json:"image_repo"`
+	// ImageTagTemplate produces the PR image tag. Supports {number} and {sha}.
+	ImageTagTemplate string `gorm:"size:128;default:pr-{number}-{sha}" json:"image_tag_template"`
+	// PreviewPort is the host port the compose stack exposes.
+	PreviewPort int       `gorm:"default:8080" json:"preview_port"`
+	HealthPath  string    `gorm:"size:255;default:/healthz" json:"health_path"`
+	CPU         int       `gorm:"default:2" json:"cpu"`
+	MemoryMB    int       `gorm:"default:4096" json:"memory_mb"`
+	DiskGB      int       `gorm:"default:40" json:"disk_gb"`
+	Enabled     bool      `gorm:"default:true" json:"enabled"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// Deployment is one preview environment bound to a pull request.
+type Deployment struct {
+	ID          uint       `gorm:"primaryKey" json:"id"`
+	ProjectID   uint       `gorm:"index:idx_active,unique,where:destroyed_at IS NULL" json:"project_id"`
+	PRNumber    int        `gorm:"index:idx_active,unique,where:destroyed_at IS NULL" json:"pr_number"`
+	HeadSHA     string     `gorm:"size:64" json:"head_sha"`
+	HeadRef     string     `gorm:"size:255" json:"head_ref"`
+	VMName      string     `gorm:"size:128" json:"vm_name"`
+	VMIP        string     `gorm:"size:64" json:"vm_ip"`
+	ImageRef    string     `gorm:"size:255" json:"image_ref"`
+	Status      string     `gorm:"size:32" json:"status"`
+	HealthURL   string     `gorm:"size:255" json:"health_url"`
+	Error       string     `gorm:"type:text" json:"error"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	DestroyedAt *time.Time `json:"destroyed_at"`
+}
+
+// Event records what happened, for the audit trail and the UI timeline.
+type Event struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	Type         string    `gorm:"size:64;index" json:"type"`
+	ProjectID    *uint     `json:"project_id"`
+	DeploymentID *uint     `json:"deployment_id"`
+	Message      string    `gorm:"size:512" json:"message"`
+	Payload      string    `gorm:"type:text" json:"payload"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// WebhookEndpoint receives outbound lifecycle events.
+type WebhookEndpoint struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	URL       string    `gorm:"size:512" json:"url"`
+	Secret    string    `gorm:"size:128" json:"-"`
+	Events    string    `gorm:"size:255;default:*" json:"events"`
+	Enabled   bool      `gorm:"default:true" json:"enabled"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}

@@ -1,0 +1,353 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"gorm.io/gorm"
+
+	"github.com/LinuxSuRen/preview-deployer/internal/config"
+	"github.com/LinuxSuRen/preview-deployer/internal/logger"
+	"github.com/LinuxSuRen/preview-deployer/internal/model"
+	"github.com/LinuxSuRen/preview-deployer/internal/provider"
+)
+
+// PREvent is the subset of a GitHub pull_request event we act on.
+type PREvent struct {
+	Action       string
+	Number       int
+	HeadSHA      string
+	HeadRef      string
+	RepoFullName string
+}
+
+// Deployer provisions one VM per pull request and deploys the PR image on it.
+type Deployer struct {
+	DB     *gorm.DB
+	Cfg    *config.Config
+	GitHub *GitHub
+	Events *Events
+
+	locks sync.Map // key: projectID:prNumber -> *sync.Mutex
+}
+
+// NewDeployer builds the orchestrator.
+func NewDeployer(db *gorm.DB, cfg *config.Config, gh *GitHub, events *Events) *Deployer {
+	return &Deployer{DB: db, Cfg: cfg, GitHub: gh, Events: events}
+}
+
+func (d *Deployer) lock(projectID uint, pr int) *sync.Mutex {
+	key := fmt.Sprintf("%d:%d", projectID, pr)
+	actual, _ := d.locks.LoadOrStore(key, &sync.Mutex{})
+	return actual.(*sync.Mutex)
+}
+
+// Handle PR lifecycle. It is safe to call concurrently for different PRs.
+func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent) {
+	mu := d.lock(project.ID, ev.Number)
+	mu.Lock()
+	defer mu.Unlock()
+
+	var target model.Target
+	if err := d.DB.First(&target, project.TargetID).Error; err != nil {
+		logger.Error("project target missing", "project", project.ID, "err", err)
+		return
+	}
+	prov, err := providerFor(target, d.Cfg.SSHKeyPath)
+	if err != nil {
+		logger.Error("build provider failed", "err", err)
+		return
+	}
+
+	dep := d.activeDeployment(project.ID, ev.Number)
+	if dep != nil && dep.HeadSHA == ev.HeadSHA && dep.Status == model.StatusHealthy {
+		logger.Info("deployment already up to date", "project", project.ID, "pr", ev.Number)
+		return
+	}
+	if dep == nil {
+		dep = &model.Deployment{ProjectID: project.ID, PRNumber: ev.Number}
+	}
+	// A synchronize event reuses the PR slot: drop the previous VM first so
+	// virt-install does not collide with an existing domain.
+	if dep.VMName != "" {
+		_ = prov.Destroy(ctx, dep.VMName)
+	}
+	dep.HeadSHA = ev.HeadSHA
+	dep.HeadRef = ev.HeadRef
+	dep.Status = model.StatusProvisioning
+	dep.Error = ""
+	if err := d.DB.Save(dep).Error; err != nil {
+		logger.Error("save deployment failed", "err", err)
+		return
+	}
+
+	vmName := fmt.Sprintf("%s-pr-%d", SanitizeName(project.RepoFullName), ev.Number)
+	dep.VMName = vmName
+	d.DB.Save(dep)
+	d.Events.Emit(EventDeployStarted, &project.ID, &dep.ID, "开始创建预览环境", nil)
+
+	deployCtx, cancel := context.WithTimeout(ctx, d.Cfg.DeployTimeout)
+	defer cancel()
+
+	userData, metaData, err := d.cloudInit(project, vmName)
+	if err != nil {
+		d.fail(project, dep, fmt.Errorf("build cloud-init: %w", err))
+		return
+	}
+
+	vm, err := prov.Create(deployCtx, provider.VMSpec{
+		Name: vmName, CPU: project.CPU, MemoryMB: project.MemoryMB, DiskGB: project.DiskGB,
+		BaseImage: target.BaseImage, Network: target.Network, WorkDir: target.WorkDir,
+		UserData: userData, MetaData: metaData, SSHUser: "preview",
+	})
+	if err != nil {
+		d.fail(project, dep, fmt.Errorf("create VM: %w", err))
+		return
+	}
+	dep.VMIP = vm.IP
+	dep.Status = model.StatusDeploying
+	d.DB.Save(dep)
+	d.Events.Emit(EventVMCreated, &project.ID, &dep.ID, "预览虚拟机已创建",
+		map[string]any{"vm": vm.Name, "ip": vm.IP})
+
+	dep.ImageRef = d.imageRef(project, ev)
+	d.DB.Save(dep)
+
+	if err := d.deployCompose(deployCtx, prov, project, dep); err != nil {
+		d.fail(project, dep, err)
+		return
+	}
+	if err := d.waitHealthy(deployCtx, prov, project, dep); err != nil {
+		d.fail(project, dep, err)
+		return
+	}
+
+	dep.Status = model.StatusHealthy
+	d.DB.Save(dep)
+	d.Events.Emit(EventDeployOK, &project.ID, &dep.ID, "预览环境部署成功",
+		map[string]any{"vm": dep.VMName, "ip": dep.VMIP, "image": dep.ImageRef, "health": dep.HealthURL})
+	d.comment(project, dep, true)
+}
+
+// Destroy tears down the preview environment of a closed PR.
+func (d *Deployer) Destroy(ctx context.Context, project *model.Project, ev PREvent) {
+	mu := d.lock(project.ID, ev.Number)
+	mu.Lock()
+	defer mu.Unlock()
+
+	dep := d.activeDeployment(project.ID, ev.Number)
+	if dep == nil {
+		return
+	}
+	var target model.Target
+	if err := d.DB.First(&target, project.TargetID).Error; err != nil {
+		d.fail(project, dep, err)
+		return
+	}
+	prov, err := providerFor(target, d.Cfg.SSHKeyPath)
+	if err != nil {
+		d.fail(project, dep, err)
+		return
+	}
+	dep.Status = model.StatusDestroying
+	d.DB.Save(dep)
+
+	if err := prov.Destroy(ctx, dep.VMName); err != nil {
+		d.fail(project, dep, fmt.Errorf("destroy VM: %w", err))
+		return
+	}
+	now := time.Now()
+	dep.Status = model.StatusDestroyed
+	dep.DestroyedAt = &now
+	d.DB.Save(dep)
+	d.Events.Emit(EventVMDestroyed, &project.ID, &dep.ID, "预览虚拟机已销毁", map[string]any{"vm": dep.VMName})
+	d.Events.Emit(EventEnvDestroyed, &project.ID, &dep.ID, "预览环境已回收", nil)
+	d.comment(project, dep, false)
+}
+
+func (d *Deployer) activeDeployment(projectID uint, pr int) *model.Deployment {
+	var dep model.Deployment
+	err := d.DB.Where("project_id = ? AND pr_number = ? AND destroyed_at IS NULL", projectID, pr).
+		Order("id desc").First(&dep).Error
+	if err != nil {
+		return nil
+	}
+	return &dep
+}
+
+func (d *Deployer) imageRef(project *model.Project, ev PREvent) string {
+	tmpl := project.ImageTagTemplate
+	if tmpl == "" {
+		tmpl = "pr-{number}-{sha}"
+	}
+	sha := ev.HeadSHA
+	if len(sha) > 8 {
+		sha = sha[:8]
+	}
+	tag := strings.NewReplacer("{number}", fmt.Sprintf("%d", ev.Number), "{sha}", sha).Replace(tmpl)
+	return fmt.Sprintf("%s:%s", project.ImageRepo, tag)
+}
+
+func (d *Deployer) cloudInit(project *model.Project, vmName string) (string, string, error) {
+	pubKey, err := publicKeyFor(d.Cfg.SSHKeyPath)
+	if err != nil {
+		return "", "", err
+	}
+	userData := fmt.Sprintf(`#cloud-config
+hostname: %s
+users:
+  - name: preview
+    groups: [sudo, docker]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - %s
+ssh_pwauth: false
+packages:
+  - docker.io
+  - docker-compose-v2
+runcmd:
+  - systemctl enable --now docker
+`, vmName, pubKey)
+	metaData := fmt.Sprintf("instance-id: %s\nlocal-hostname: %s\n", vmName, vmName)
+	return userData, metaData, nil
+}
+
+func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, project *model.Project, dep *model.Deployment) error {
+	composePath := project.ComposeFile
+	if composePath == "" {
+		composePath = "docker-compose.yml"
+	}
+	content, err := d.GitHub.RawFile(project.RepoFullName, composePath, dep.HeadSHA)
+	if err != nil {
+		return fmt.Errorf("fetch %s: %w", composePath, err)
+	}
+	conn, err := prov.SSH(ctx, dep.VMName, dep.VMIP, "preview")
+	if err != nil {
+		return fmt.Errorf("ssh to VM: %w", err)
+	}
+	defer conn.Close()
+
+	if err := conn.WriteFile("/opt/preview/docker-compose.yml", string(content)); err != nil {
+		return fmt.Errorf("upload compose file: %w", err)
+	}
+	ready, err := waitDocker(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return errors.New("docker 未在预期时间内就绪，请确认云镜像可安装 docker.io")
+	}
+	cmd := fmt.Sprintf("cd /opt/preview && PREVIEW_IMAGE='%s' docker compose up -d --remove-orphans", dep.ImageRef)
+	if out, err := conn.Run(cmd); err != nil {
+		return fmt.Errorf("docker compose up: %w: %s", err, out)
+	}
+	return nil
+}
+
+func waitDocker(ctx context.Context, conn provider.SSHConn) (bool, error) {
+	deadline := time.Now().Add(3 * time.Minute)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		default:
+		}
+		if _, err := conn.Run("docker info >/dev/null 2>&1"); err == nil {
+			return true, nil
+		}
+		time.Sleep(5 * time.Second)
+	}
+	return false, nil
+}
+
+func (d *Deployer) waitHealthy(ctx context.Context, prov provider.Provider, project *model.Project, dep *model.Deployment) error {
+	conn, err := prov.SSH(ctx, dep.VMName, dep.VMIP, "preview")
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	port := project.PreviewPort
+	if port == 0 {
+		port = 8080
+	}
+	path := project.HealthPath
+	if path == "" {
+		path = "/healthz"
+	}
+	dep.HealthURL = fmt.Sprintf("http://%s:%d%s", dep.VMIP, port, path)
+	d.DB.Save(dep)
+
+	cmd := fmt.Sprintf("curl -fsS -m 5 'http://127.0.0.1:%d%s' >/dev/null", port, path)
+	deadline := time.Now().Add(d.Cfg.HealthTimeout)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		if _, err := conn.Run(cmd); err == nil {
+			return nil
+		}
+		time.Sleep(5 * time.Second)
+	}
+	return fmt.Errorf("健康检查超时：%s", dep.HealthURL)
+}
+
+func (d *Deployer) fail(project *model.Project, dep *model.Deployment, err error) {
+	dep.Status = model.StatusFailed
+	dep.Error = err.Error()
+	d.DB.Save(dep)
+	logger.Error("deployment failed", "project", project.ID, "pr", dep.PRNumber, "err", err)
+	d.Events.Emit(EventDeployFailed, &project.ID, &dep.ID, "预览环境部署失败", map[string]any{"error": err.Error()})
+}
+
+func (d *Deployer) comment(project *model.Project, dep *model.Deployment, created bool) {
+	if d.GitHub == nil || d.Cfg.GitHubToken == "" {
+		return
+	}
+	var body string
+	if created {
+		body = fmt.Sprintf("✅ **预览环境已就绪**\n\n| 项目 | 值 |\n|---|---|\n| 镜像 | `%s` |\n| 虚拟机 | `%s` |\n| 地址 | %s |\n| 提交 | `%s` |",
+			dep.ImageRef, dep.VMName, dep.HealthURL, shortSHA(dep.HeadSHA))
+	} else {
+		body = fmt.Sprintf("🧹 **预览环境已回收**\n\n虚拟机 `%s` 已销毁。", dep.VMName)
+	}
+	if err := d.GitHub.Comment(project.RepoFullName, dep.PRNumber, body); err != nil {
+		logger.Warn("comment on PR failed", "err", err)
+	}
+}
+
+func providerFor(target model.Target, defaultKey string) (provider.Provider, error) {
+	switch target.Kind {
+	case "", "libvirt":
+		return provider.NewLibvirt(target, defaultKey), nil
+	default:
+		return nil, fmt.Errorf("unsupported target kind %q", target.Kind)
+	}
+}
+
+func publicKeyFor(keyPath string) (string, error) {
+	raw, err := readFile(keyPath)
+	if err != nil {
+		return "", err
+	}
+	signer, err := ssh.ParsePrivateKey(raw)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))), nil
+}
+
+func shortSHA(sha string) string {
+	if len(sha) > 8 {
+		return sha[:8]
+	}
+	return sha
+}

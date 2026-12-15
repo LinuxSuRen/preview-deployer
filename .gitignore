@@ -1,0 +1,23 @@
+# build output
+/dist/
+/bin/
+/preview-deployer
+
+# runtime data
+/data/
+*.db
+.dev/
+
+# frontend
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+
+# local env
+.env
+!.env.example
+
+# editors / os
+.idea/
+.vscode/
+.DS_Store

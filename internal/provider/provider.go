@@ -1,0 +1,42 @@
+// Package provider abstracts where preview VMs live. Only libvirt is
+// implemented today; a Cockpit/other backend can be added behind this interface.
+package provider
+
+import "context"
+
+// VMSpec describes the VM to create for one pull request.
+type VMSpec struct {
+	Name      string
+	CPU       int
+	MemoryMB  int
+	DiskGB    int
+	BaseImage string
+	Network   string
+	WorkDir   string
+	UserData  string
+	MetaData  string
+	// SSHUser is the account created by cloud-init inside the VM.
+	SSHUser string
+}
+
+// VM is the created virtual machine.
+type VM struct {
+	Name string
+	IP   string
+}
+
+// Provider creates and destroys preview VMs.
+type Provider interface {
+	Create(ctx context.Context, spec VMSpec) (*VM, error)
+	Destroy(ctx context.Context, name string) error
+	// SSH returns a client connected to the VM, jumping through the host.
+	SSH(ctx context.Context, name, ip, user string) (SSHConn, error)
+}
+
+// SSHConn is the minimal command interface the deployer needs on a VM.
+type SSHConn interface {
+	Run(cmd string) (string, error)
+	RunScript(script string) (string, error)
+	WriteFile(path, content string) error
+	Close() error
+}
