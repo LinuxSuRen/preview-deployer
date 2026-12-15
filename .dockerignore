@@ -1,0 +1,11 @@
+# Build context for the image: only sources are needed.
+# web/dist is produced inside the web stage, and copying a host node_modules
+# over the Alpine one would break esbuild (glibc binary on musl).
+.git
+.github
+bin/
+data/
+.dev/
+web/node_modules/
+web/dist/
+*.db

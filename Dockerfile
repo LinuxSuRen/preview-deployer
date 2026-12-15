@@ -1,7 +1,9 @@
 FROM node:22-alpine AS web
 WORKDIR /web
-COPY web/package.json web/pnpm-lock.yaml ./
-RUN corepack enable && pnpm install --frozen-lockfile
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+# Pin pnpm explicitly: corepack would resolve the latest release, and pnpm 10+
+# blocks dependency build scripts unless web/pnpm-workspace.yaml allows them.
+RUN npm install -g pnpm@12.29.0 && pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
