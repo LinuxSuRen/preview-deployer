@@ -233,6 +233,9 @@ func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, pr
 	}
 	defer conn.Close()
 
+	if err := ensureComposeDir(conn); err != nil {
+		return err
+	}
 	if err := conn.WriteFile("/opt/preview/docker-compose.yml", string(content)); err != nil {
 		return fmt.Errorf("upload compose file: %w", err)
 	}
@@ -246,6 +249,20 @@ func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, pr
 	cmd := fmt.Sprintf("cd /opt/preview && PREVIEW_IMAGE='%s' docker compose up -d --remove-orphans", dep.ImageRef)
 	if out, err := conn.Run(cmd); err != nil {
 		return fmt.Errorf("docker compose up: %w: %s", err, out)
+	}
+	return nil
+}
+
+// ensureComposeDir makes /opt/preview writable for the unprivileged preview
+// user. /opt belongs to root, and the cloud-init user only gets passwordless
+// sudo, so a plain `mkdir -p` would fail with "Permission denied".
+func ensureComposeDir(conn provider.SSHConn) error {
+	if _, err := conn.Run("mkdir -p /opt/preview"); err == nil {
+		return nil
+	}
+	out, err := conn.Run("sudo -n install -d -o preview -g preview /opt/preview")
+	if err != nil {
+		return fmt.Errorf("prepare /opt/preview: %w: %s", err, out)
 	}
 	return nil
 }
