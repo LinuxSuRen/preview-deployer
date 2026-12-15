@@ -38,3 +38,14 @@ func TestEndpointMatches(t *testing.T) {
 		t.Fatal("unlisted event must not match")
 	}
 }
+
+func TestAptMirrorBlock(t *testing.T) {
+	if got := aptMirrorBlock(""); got != "" {
+		t.Fatalf("empty mirror should keep image defaults, got %q", got)
+	}
+	got := aptMirrorBlock("https://mirrors.aliyun.com/ubuntu-ports")
+	want := "apt:\n  primary:\n    - arches: [default]\n      uri: https://mirrors.aliyun.com/ubuntu-ports\n"
+	if got != want {
+		t.Fatalf("aptMirrorBlock = %q, want %q", got, want)
+	}
+}
