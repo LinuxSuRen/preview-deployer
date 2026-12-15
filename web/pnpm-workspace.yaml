@@ -1,0 +1,4 @@
+# pnpm 11 起不再读取 package.json 的 pnpm 字段，依赖构建脚本许可改为 allowBuilds。
+# esbuild 需要执行安装脚本准备平台二进制，否则 vite build 无法启动。
+allowBuilds:
+  esbuild: true
