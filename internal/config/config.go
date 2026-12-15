@@ -26,6 +26,11 @@ type Config struct {
 	DeployTimeout time.Duration
 	// HealthTimeout bounds how long a new deployment may stay unhealthy.
 	HealthTimeout time.Duration
+	// APTMirror overrides the cloud image's apt primary mirror. Preview VMs
+	// install docker.io through cloud-init, and the stock ports.ubuntu.com
+	// mirror can be slow enough (measured ~70 KB/s vs ~2.7 MB/s) that the
+	// install never finishes inside DEPLOY_TIMEOUT.
+	APTMirror string
 }
 
 // Load builds the configuration, creating the data directory when missing.
@@ -40,6 +45,7 @@ func Load() (*Config, error) {
 		JWTExpire:     envDuration("JWT_EXPIRE", 12*time.Hour),
 		DeployTimeout: envDuration("DEPLOY_TIMEOUT", 20*time.Minute),
 		HealthTimeout: envDuration("HEALTH_TIMEOUT", 5*time.Minute),
+		APTMirror:     os.Getenv("APT_MIRROR"),
 	}
 	if err := os.MkdirAll(c.DataDir, 0o750); err != nil {
 		return nil, err
