@@ -76,6 +76,9 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	// virt-install does not collide with an existing domain.
 	if dep.VMName != "" {
 		_ = prov.Destroy(ctx, dep.VMName)
+		// The old IP is meaningless once its VM is gone; keeping it only makes
+		// the API report a dead address while the new VM is still booting.
+		dep.VMIP = ""
 	}
 	dep.HeadSHA = ev.HeadSHA
 	dep.HeadRef = ev.HeadRef

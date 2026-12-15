@@ -156,21 +156,42 @@ func waitForLease(ctx context.Context, host *sshx.Client, network, name string) 
 			return "", ctx.Err()
 		default:
 		}
-		out, err := host.Run(fmt.Sprintf("virsh -c qemu:///system net-dhcp-leases %s 2>/dev/null", network))
-		if err == nil {
-			for _, line := range strings.Split(out, "\n") {
-				tokens := strings.Fields(line)
-				if len(tokens) < 6 || tokens[5] != name {
-					continue
-				}
-				if m := leaseIPPattern.FindStringSubmatch(tokens[4]); m != nil {
-					return m[1], nil
+		// A destroyed VM keeps its DHCP lease until it expires, and a rebuilt PR
+		// VM reuses the same hostname. Matching on the hostname alone would hand
+		// back the dead IP of the previous VM (and then burn the SSH timeout), so
+		// match the MAC of the domain we just created instead.
+		if mac := domainMAC(host, name); mac != "" {
+			out, err := host.Run(fmt.Sprintf("virsh -c qemu:///system net-dhcp-leases %s 2>/dev/null", network))
+			if err == nil {
+				for _, line := range strings.Split(out, "\n") {
+					tokens := strings.Fields(line)
+					if len(tokens) < 6 || !strings.EqualFold(tokens[2], mac) {
+						continue
+					}
+					if m := leaseIPPattern.FindStringSubmatch(tokens[4]); m != nil {
+						return m[1], nil
+					}
 				}
 			}
 		}
 		time.Sleep(5 * time.Second)
 	}
 	return "", fmt.Errorf("VM %s did not obtain a DHCP lease in time", name)
+}
+
+// domainMAC returns the MAC address of a domain's first interface.
+func domainMAC(host *sshx.Client, name string) string {
+	out, err := host.Run(fmt.Sprintf("virsh -c qemu:///system domiflist '%s' 2>/dev/null", name))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(out, "\n") {
+		tokens := strings.Fields(line)
+		if len(tokens) >= 5 && strings.Count(tokens[4], ":") == 5 {
+			return tokens[4]
+		}
+	}
+	return ""
 }
 
 func waitForSSH(ctx context.Context, host *sshx.Client, ip, user, keyPath string) error {
