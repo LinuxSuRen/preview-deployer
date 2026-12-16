@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -171,7 +172,8 @@ func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) e
 		satisfied := LabelsSatisfied(project.Labels, pr.LabelNames())
 		dep := activeDeployment(p.DB, project.ID, pr.Number)
 		ev := PREvent{Action: "poll", Number: pr.Number, HeadSHA: pr.Head.SHA,
-			HeadRef: pr.Head.Ref, RepoFullName: project.RepoFullName}
+			HeadRef: pr.Head.Ref, HeadRepo: forkRepo(project.RepoFullName, pr.Head.Repo.FullName),
+			RepoFullName: project.RepoFullName}
 		switch decidePollAction(dep, pr.Head.SHA, satisfied) {
 		case pollDeploy:
 			logger.Info("poll: deploying", "repo", project.RepoFullName, "pr", pr.Number,
@@ -199,6 +201,14 @@ func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) e
 		p.Deployer.Destroy(ctx, project, PREvent{Number: dep.PRNumber, RepoFullName: project.RepoFullName}, "PR 已关闭或合并")
 	}
 	return nil
+}
+
+// forkRepo keeps the head repository only when the PR comes from a fork.
+func forkRepo(projectRepo, headRepo string) string {
+	if headRepo == "" || strings.EqualFold(headRepo, projectRepo) {
+		return ""
+	}
+	return headRepo
 }
 
 // pollAction is the outcome of one reconcile decision.

@@ -1,6 +1,8 @@
 package service
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -123,5 +125,100 @@ func TestReadyCommentBody(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("ready comment missing %q:\n%s", want, body)
 		}
+	}
+}
+
+func composeTestDeployer(t *testing.T, handler http.HandlerFunc) (*Deployer, *[]string) {
+	t.Helper()
+	refs := make([]string, 0, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refs = append(refs, r.URL.Query().Get("ref")+"|"+r.URL.Path)
+		handler(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return &Deployer{GitHub: NewGitHub("", srv.URL)}, &refs
+}
+
+func TestComposeFileFallsBackToBranch(t *testing.T) {
+	d, refs := composeTestDeployer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ref") == "deadbeef" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"No commit found for the ref deadbeef"}`))
+			return
+		}
+		_, _ = w.Write([]byte("services: {}\n"))
+	})
+	project := &model.Project{RepoFullName: "acme/app", ComposeFile: "preview/docker-compose.yml"}
+	dep := &model.Deployment{HeadSHA: "deadbeef", HeadRef: "feat/x"}
+
+	content, label, err := d.composeFile(project, dep)
+	if err != nil {
+		t.Fatalf("composeFile: %v", err)
+	}
+	if string(content) == "" || label != "acme/app@feat/x" {
+		t.Fatalf("content=%q label=%q", content, label)
+	}
+	if len(*refs) != 2 || !strings.HasPrefix((*refs)[0], "deadbeef|") || !strings.HasPrefix((*refs)[1], "feat/x|") {
+		t.Fatalf("expected sha then branch, got %v", *refs)
+	}
+}
+
+func TestComposeFileReadsFromForkRepo(t *testing.T) {
+	d, refs := composeTestDeployer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("services: {}\n"))
+	})
+	project := &model.Project{RepoFullName: "acme/app"}
+	dep := &model.Deployment{HeadSHA: "abc123", HeadRef: "feat/x", HeadRepo: "someone/app"}
+
+	_, label, err := d.composeFile(project, dep)
+	if err != nil {
+		t.Fatalf("composeFile: %v", err)
+	}
+	if !strings.Contains(label, "someone/app@") {
+		t.Fatalf("label should point at the fork, got %q", label)
+	}
+	if len(*refs) != 1 || !strings.Contains((*refs)[0], "/repos/someone/app/contents/") {
+		t.Fatalf("request must go to the fork repository, got %v", *refs)
+	}
+}
+
+func TestComposeFileMissingFileDoesNotFallBack(t *testing.T) {
+	d, refs := composeTestDeployer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+	})
+	project := &model.Project{RepoFullName: "acme/app", ComposeFile: "preview/docker-compose.yml"}
+	dep := &model.Deployment{HeadSHA: "abc123", HeadRef: "feat/x"}
+
+	_, label, err := d.composeFile(project, dep)
+	if err == nil {
+		t.Fatal("a missing file must fail")
+	}
+	if len(*refs) != 1 {
+		t.Fatalf("a missing file must not retry the branch, got %v", *refs)
+	}
+	msg := "fetch " + composePath(project) + " @ " + label + ": " + err.Error()
+	if !strings.Contains(msg, "acme/app@feat/x(abc123)") || !strings.Contains(msg, "该 ref 上没有这个文件") {
+		t.Fatalf("error should carry repo@branch(sha) and the reason, got %q", msg)
+	}
+}
+
+func TestComposeFileFallbackFailureMentionsBoth(t *testing.T) {
+	d, refs := composeTestDeployer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"No commit found for the ref x"}`))
+	})
+	project := &model.Project{RepoFullName: "acme/app"}
+	dep := &model.Deployment{HeadSHA: "abc123", HeadRef: "feat/x"}
+
+	_, _, err := d.composeFile(project, dep)
+	if err == nil {
+		t.Fatal("expected failure")
+	}
+	if len(*refs) != 2 {
+		t.Fatalf("expected sha then branch attempt, got %v", *refs)
+	}
+	if !strings.Contains(err.Error(), "回退到分支 feat/x") {
+		t.Fatalf("error should mention the failed fallback: %v", err)
 	}
 }

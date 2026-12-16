@@ -18,10 +18,13 @@ import (
 
 // PREvent is the subset of a GitHub pull_request event we act on.
 type PREvent struct {
-	Action       string
-	Number       int
-	HeadSHA      string
-	HeadRef      string
+	Action  string
+	Number  int
+	HeadSHA string
+	HeadRef string
+	// HeadRepo is set for pull requests from a fork, so the compose file is
+	// read from the repository that actually holds the commit.
+	HeadRepo     string
 	RepoFullName string
 }
 
@@ -83,6 +86,7 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	}
 	dep.HeadSHA = ev.HeadSHA
 	dep.HeadRef = ev.HeadRef
+	dep.HeadRepo = ev.HeadRepo
 	dep.Status = model.StatusProvisioning
 	dep.Error = ""
 	if err := d.DB.Save(dep).Error; err != nil {
@@ -264,14 +268,64 @@ func aptMirrorBlock(mirror string) string {
 	return fmt.Sprintf("apt:\n  primary:\n    - arches: [default]\n      uri: %s\n", mirror)
 }
 
-func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, project *model.Project, dep *model.Deployment) error {
-	composePath := project.ComposeFile
-	if composePath == "" {
-		composePath = "docker-compose.yml"
+// composePath returns the compose file path of a project.
+func composePath(project *model.Project) string {
+	if project.ComposeFile != "" {
+		return project.ComposeFile
 	}
-	content, err := d.GitHub.RawFile(project.RepoFullName, composePath, dep.HeadSHA)
+	return "docker-compose.yml"
+}
+
+// composeRepo returns the repository that holds the PR commit: the fork for a
+// cross-repository pull request, the project repository otherwise.
+func composeRepo(project *model.Project, dep *model.Deployment) string {
+	if dep.HeadRepo != "" {
+		return dep.HeadRepo
+	}
+	return project.RepoFullName
+}
+
+// composeFile fetches the compose file of a deployment.
+//
+// A fork PR is read from the fork: its head commit does not exist in the base
+// repository at all. When the API cannot resolve the commit (force push, or a
+// head that was garbage collected) the branch name is used as a fallback, and
+// the label returned tells the caller exactly which reference was used.
+func (d *Deployer) composeFile(project *model.Project, dep *model.Deployment) ([]byte, string, error) {
+	path := composePath(project)
+	repo := composeRepo(project, dep)
+	label := fmt.Sprintf("%s@%s(%s)", repo, orDash(dep.HeadRef), shortSHA(dep.HeadSHA))
+	if dep.HeadSHA == "" {
+		return nil, label, errors.New("缺少提交 SHA")
+	}
+	content, err := d.GitHub.RawFile(repo, path, dep.HeadSHA)
+	if err == nil {
+		return content, label, nil
+	}
+	if dep.HeadRef == "" || !IsMissingRef(err) {
+		return nil, label, err
+	}
+	logger.Warn("compose ref missing, retrying with the branch",
+		"repo", repo, "ref", dep.HeadSHA, "branch", dep.HeadRef)
+	alt, altErr := d.GitHub.RawFile(repo, path, dep.HeadRef)
+	if altErr != nil {
+		return nil, label, fmt.Errorf("%w（回退到分支 %s 也失败：%v）", err, dep.HeadRef, altErr)
+	}
+	return alt, fmt.Sprintf("%s@%s", repo, dep.HeadRef), nil
+}
+
+// orDash renders an empty value as a dash for log and error messages.
+func orDash(value string) string {
+	if value == "" {
+		return "-"
+	}
+	return value
+}
+
+func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, project *model.Project, dep *model.Deployment) error {
+	content, label, err := d.composeFile(project, dep)
 	if err != nil {
-		return fmt.Errorf("fetch %s: %w", composePath, err)
+		return fmt.Errorf("fetch %s @ %s: %w", composePath(project), label, err)
 	}
 	conn, err := prov.SSH(ctx, dep.VMName, dep.VMIP, "preview", dep.SSHKeyPath)
 	if err != nil {

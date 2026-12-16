@@ -93,8 +93,10 @@ type Deployment struct {
 	PRNumber  int    `gorm:"index:idx_active,unique,where:destroyed_at IS NULL" json:"pr_number"`
 	HeadSHA   string `gorm:"size:64" json:"head_sha"`
 	HeadRef   string `gorm:"size:255" json:"head_ref"`
-	VMName    string `gorm:"size:128" json:"vm_name"`
-	VMIP      string `gorm:"size:64" json:"vm_ip"`
+	// HeadRepo is the fork the PR comes from; empty means the project repo.
+	HeadRepo string `gorm:"size:255" json:"head_repo"`
+	VMName   string `gorm:"size:128" json:"vm_name"`
+	VMIP     string `gorm:"size:64" json:"vm_ip"`
 	// SSHKeyPath is the private key generated for this environment alone. It is
 	// deleted together with the VM.
 	SSHKeyPath  string     `gorm:"size:255" json:"-"`

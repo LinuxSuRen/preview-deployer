@@ -4,9 +4,11 @@ package service
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -55,15 +57,71 @@ func (g *GitHub) do(method, path string, body any, accept string) ([]byte, error
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("github %s %s: HTTP %d: %s", method, path, resp.StatusCode, truncate(string(data), 300))
+		return nil, &APIError{Method: method, Path: path, Status: resp.StatusCode, Body: string(data)}
 	}
 	return data, nil
+}
+
+// APIError is a non-2xx GitHub response.
+type APIError struct {
+	Method string
+	Path   string
+	Status int
+	Body   string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("github %s %s: HTTP %d: %s", e.Method, e.Path, e.Status, truncate(e.Body, 300))
+}
+
+// RawFileError carries the context of a failed contents request so callers can
+// tell a missing ref ("no commit found") apart from a missing file.
+type RawFileError struct {
+	Repo   string
+	Path   string
+	Ref    string
+	Status int
+	Body   string
+}
+
+func (e *RawFileError) Error() string {
+	reason := fmt.Sprintf("HTTP %d", e.Status)
+	switch {
+	case e.Status == http.StatusNotFound && isMissingRefBody(e.Body):
+		reason = "ref 不存在"
+	case e.Status == http.StatusNotFound:
+		reason = "该 ref 上没有这个文件"
+	}
+	return fmt.Sprintf("%s@%s: %s", e.Repo, e.Ref, reason)
+}
+
+// IsMissingRef reports whether err means the ref itself does not exist. GitHub
+// answers that with 404 and a "No commit found for the ref" message, which is
+// the signal to retry with a branch name or the fork repository.
+func IsMissingRef(err error) bool {
+	var e *RawFileError
+	if !errors.As(err, &e) || e.Status != http.StatusNotFound {
+		return false
+	}
+	return isMissingRefBody(e.Body)
+}
+
+func isMissingRefBody(body string) bool {
+	return strings.Contains(strings.ToLower(body), "no commit found")
 }
 
 // RawFile reads a file from a repository at a specific ref.
 func (g *GitHub) RawFile(repo, path, ref string) ([]byte, error) {
 	p := fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repo, path, ref)
-	return g.do(http.MethodGet, p, nil, "application/vnd.github.raw")
+	data, err := g.do(http.MethodGet, p, nil, "application/vnd.github.raw")
+	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			return nil, &RawFileError{Repo: repo, Path: path, Ref: ref, Status: apiErr.Status, Body: apiErr.Body}
+		}
+		return nil, err
+	}
+	return data, nil
 }
 
 // Comment posts a comment on an issue or pull request.
@@ -77,8 +135,11 @@ func (g *GitHub) Comment(repo string, number int, body string) error {
 type PullRequest struct {
 	Number int `json:"number"`
 	Head   struct {
-		SHA string `json:"sha"`
-		Ref string `json:"ref"`
+		SHA  string `json:"sha"`
+		Ref  string `json:"ref"`
+		Repo struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
 	} `json:"head"`
 	Labels []struct {
 		Name string `json:"name"`

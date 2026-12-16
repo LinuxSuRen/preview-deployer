@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -24,8 +25,11 @@ type pullRequestPayload struct {
 	PullRequest struct {
 		Number int `json:"number"`
 		Head   struct {
-			SHA string `json:"sha"`
-			Ref string `json:"ref"`
+			SHA  string `json:"sha"`
+			Ref  string `json:"ref"`
+			Repo struct {
+				FullName string `json:"full_name"`
+			} `json:"repo"`
 		} `json:"head"`
 		Labels []struct {
 			Name string `json:"name"`
@@ -80,6 +84,7 @@ func (h *Handler) GitHubHook(c *gin.Context) {
 	ev := service.PREvent{
 		Action: payload.Action, Number: payload.Number,
 		HeadSHA: payload.PullRequest.Head.SHA, HeadRef: payload.PullRequest.Head.Ref,
+		HeadRepo:     headRepoOf(project.RepoFullName, payload.PullRequest.Head.Repo.FullName),
 		RepoFullName: payload.Repository.FullName,
 	}
 	switch payload.Action {
@@ -102,6 +107,15 @@ func (h *Handler) GitHubHook(c *gin.Context) {
 	}
 	logger.Info("pull request handled", "repo", project.RepoFullName, "action", payload.Action, "pr", payload.Number)
 	c.JSON(http.StatusAccepted, gin.H{"data": gin.H{"accepted": true}})
+}
+
+// headRepoOf keeps the head repository only for cross-repository (fork) pull
+// requests; an empty value means "same repository as the project".
+func headRepoOf(projectRepo, headRepo string) string {
+	if headRepo == "" || strings.EqualFold(headRepo, projectRepo) {
+		return ""
+	}
+	return headRepo
 }
 
 func validSignature(secret string, body []byte, header string) bool {
