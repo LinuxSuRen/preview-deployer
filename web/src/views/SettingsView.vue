@@ -8,7 +8,14 @@ const rows = ref<WebhookEndpoint[]>([])
 const loading = ref(false)
 const form = reactive({ url: '', secret: '', events: '*', enabled: true })
 const passwordForm = reactive({ old_password: '', new_password: '' })
-const poll = reactive({ interval: '', enabled: false, running: false, lastRun: '', lastError: '' })
+const poll = reactive({
+  interval: '',
+  enabled: false,
+  running: false,
+  lastRun: '',
+  lastError: '',
+  reclaimOnFailure: false,
+})
 
 async function loadPoll(): Promise<void> {
   try {
@@ -18,6 +25,7 @@ async function loadPoll(): Promise<void> {
     poll.running = st.poll_running
     poll.lastRun = st.poll_last_run ? new Date(st.poll_last_run).toLocaleString() : ''
     poll.lastError = st.poll_last_error
+    poll.reclaimOnFailure = st.reclaim_on_failure
   } catch (err) {
     ElMessage.error(err instanceof ApiError ? err.message : '加载轮询设置失败')
   }
@@ -25,7 +33,7 @@ async function loadPoll(): Promise<void> {
 
 async function savePoll(): Promise<void> {
   try {
-    await api.updateSettings(poll.interval.trim())
+    await api.updateSettings(poll.interval.trim(), poll.reclaimOnFailure)
     ElMessage.success('轮询设置已保存')
     await loadPoll()
   } catch (err) {
@@ -108,6 +116,10 @@ onMounted(load)
       <el-form inline>
         <el-form-item label="间隔">
           <el-input v-model="poll.interval" style="width: 160px" placeholder="如 5m，留空关闭" />
+        </el-form-item>
+        <el-form-item label="失败回收">
+          <el-switch v-model="poll.reclaimOnFailure" />
+          <span class="muted" style="margin-left: 8px">部署失败后销毁虚拟机与密钥</span>
         </el-form-item>
         <el-button type="primary" @click="savePoll">保存</el-button>
         <el-button :loading="poll.running" @click="pollNow">立即执行一次</el-button>

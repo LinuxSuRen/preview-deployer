@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/ssh"
 	"gorm.io/gorm"
 
 	"github.com/LinuxSuRen/preview-deployer/internal/config"
@@ -76,6 +75,8 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	// virt-install does not collide with an existing domain.
 	if dep.VMName != "" {
 		_ = prov.Destroy(ctx, dep.VMName)
+		RemoveVMKey(dep.SSHKeyPath)
+		dep.SSHKeyPath = ""
 		// The old IP is meaningless once its VM is gone; keeping it only makes
 		// the API report a dead address while the new VM is still booting.
 		dep.VMIP = ""
@@ -97,19 +98,29 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	deployCtx, cancel := context.WithTimeout(ctx, d.Cfg.DeployTimeout)
 	defer cancel()
 
-	userData, metaData, err := d.cloudInit(project, vmName)
+	// Every environment gets its own keypair, so a leaked key cannot reach
+	// another PR's VM. It is removed together with the VM.
+	keyPath, pubKey, err := GenerateVMKey(d.Cfg.DataDir, vmName)
 	if err != nil {
-		d.fail(project, dep, fmt.Errorf("build cloud-init: %w", err))
+		d.fail(project, dep, nil, fmt.Errorf("generate vm key: %w", err))
+		return
+	}
+	dep.SSHKeyPath = keyPath
+	d.DB.Save(dep)
+
+	userData, metaData, err := d.cloudInit(vmName, pubKey)
+	if err != nil {
+		d.fail(project, dep, nil, fmt.Errorf("build cloud-init: %w", err))
 		return
 	}
 
 	vm, err := prov.Create(deployCtx, provider.VMSpec{
 		Name: vmName, CPU: project.CPU, MemoryMB: project.MemoryMB, DiskGB: project.DiskGB,
 		BaseImage: target.BaseImage, Network: target.Network, WorkDir: target.WorkDir,
-		UserData: userData, MetaData: metaData, SSHUser: "preview",
+		UserData: userData, MetaData: metaData, SSHUser: "preview", SSHKeyPath: keyPath,
 	})
 	if err != nil {
-		d.fail(project, dep, fmt.Errorf("create VM: %w", err))
+		d.fail(project, dep, prov, fmt.Errorf("create VM: %w", err))
 		return
 	}
 	dep.VMIP = vm.IP
@@ -122,11 +133,11 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	d.DB.Save(dep)
 
 	if err := d.deployCompose(deployCtx, prov, project, dep); err != nil {
-		d.fail(project, dep, err)
+		d.fail(project, dep, prov, err)
 		return
 	}
 	if err := d.waitHealthy(deployCtx, prov, project, dep); err != nil {
-		d.fail(project, dep, err)
+		d.fail(project, dep, prov, err)
 		return
 	}
 
@@ -149,21 +160,23 @@ func (d *Deployer) Destroy(ctx context.Context, project *model.Project, ev PREve
 	}
 	var target model.Target
 	if err := d.DB.First(&target, project.TargetID).Error; err != nil {
-		d.fail(project, dep, err)
+		d.fail(project, dep, nil, err)
 		return
 	}
 	prov, err := providerFor(target, d.Cfg.SSHKeyPath)
 	if err != nil {
-		d.fail(project, dep, err)
+		d.fail(project, dep, nil, err)
 		return
 	}
 	dep.Status = model.StatusDestroying
 	d.DB.Save(dep)
 
 	if err := prov.Destroy(ctx, dep.VMName); err != nil {
-		d.fail(project, dep, fmt.Errorf("destroy VM: %w", err))
+		d.fail(project, dep, nil, fmt.Errorf("destroy VM: %w", err))
 		return
 	}
+	RemoveVMKey(dep.SSHKeyPath)
+	dep.SSHKeyPath = ""
 	now := time.Now()
 	dep.Status = model.StatusDestroyed
 	dep.DestroyedAt = &now
@@ -196,11 +209,9 @@ func (d *Deployer) imageRef(project *model.Project, ev PREvent) string {
 	return fmt.Sprintf("%s:%s", project.ImageRepo, tag)
 }
 
-func (d *Deployer) cloudInit(project *model.Project, vmName string) (string, string, error) {
-	pubKey, err := publicKeyFor(d.Cfg.SSHKeyPath)
-	if err != nil {
-		return "", "", err
-	}
+// cloudInit renders the user-data of one preview VM. pubKey is the public half
+// of that environment's own keypair.
+func (d *Deployer) cloudInit(vmName, pubKey string) (string, string, error) {
 	userData := fmt.Sprintf(`#cloud-config
 hostname: %s
 users:
@@ -211,6 +222,17 @@ users:
     ssh_authorized_keys:
       - %s
 ssh_pwauth: false
+bootcmd:
+  # A cloned image carries the machine-id of the image it was built from, so
+  # every clone presents the same DHCP DUID and they fight over one lease.
+  # Rebuild the identity exactly once per instance.
+  - |
+    if [ ! -f /etc/preview-deployer-identity ]; then
+      rm -f /etc/machine-id /var/lib/dbus/machine-id /var/lib/systemd/network/duid
+      systemd-machine-id-setup
+      touch /etc/preview-deployer-identity
+      systemctl restart systemd-networkd || true
+    fi
 %s
 packages:
   - docker.io
@@ -240,7 +262,7 @@ func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, pr
 	if err != nil {
 		return fmt.Errorf("fetch %s: %w", composePath, err)
 	}
-	conn, err := prov.SSH(ctx, dep.VMName, dep.VMIP, "preview")
+	conn, err := prov.SSH(ctx, dep.VMName, dep.VMIP, "preview", dep.SSHKeyPath)
 	if err != nil {
 		return fmt.Errorf("ssh to VM: %w", err)
 	}
@@ -303,7 +325,7 @@ func waitDocker(ctx context.Context, conn provider.SSHConn) (bool, error) {
 }
 
 func (d *Deployer) waitHealthy(ctx context.Context, prov provider.Provider, project *model.Project, dep *model.Deployment) error {
-	conn, err := prov.SSH(ctx, dep.VMName, dep.VMIP, "preview")
+	conn, err := prov.SSH(ctx, dep.VMName, dep.VMIP, "preview", dep.SSHKeyPath)
 	if err != nil {
 		return err
 	}
@@ -336,12 +358,28 @@ func (d *Deployer) waitHealthy(ctx context.Context, prov provider.Provider, proj
 	return fmt.Errorf("健康检查超时：%s", dep.HealthURL)
 }
 
-func (d *Deployer) fail(project *model.Project, dep *model.Deployment, err error) {
+// fail records a failed deployment. When the operator enabled reclaim-on-failure
+// the VM and its key are recycled here, otherwise they stay for debugging.
+func (d *Deployer) fail(project *model.Project, dep *model.Deployment, prov provider.Provider, err error) {
+	msg := err.Error()
+	if prov != nil && dep.VMName != "" && ReclaimOnFailure(d.DB) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if derr := prov.Destroy(ctx, dep.VMName); derr != nil {
+			logger.Warn("reclaim vm of failed deployment failed", "vm", dep.VMName, "err", derr)
+			msg += "；回收虚拟机失败：" + derr.Error()
+		} else {
+			logger.Info("vm of failed deployment reclaimed", "vm", dep.VMName)
+			RemoveVMKey(dep.SSHKeyPath)
+			dep.VMIP = ""
+			msg += "；已回收虚拟机与密钥"
+		}
+	}
 	dep.Status = model.StatusFailed
-	dep.Error = err.Error()
+	dep.Error = msg
 	d.DB.Save(dep)
-	logger.Error("deployment failed", "project", project.ID, "pr", dep.PRNumber, "err", err)
-	d.Events.Emit(EventDeployFailed, &project.ID, &dep.ID, "预览环境部署失败", map[string]any{"error": err.Error()})
+	logger.Error("deployment failed", "project", project.ID, "pr", dep.PRNumber, "err", msg)
+	d.Events.Emit(EventDeployFailed, &project.ID, &dep.ID, "预览环境部署失败", map[string]any{"error": msg})
 }
 
 func (d *Deployer) comment(project *model.Project, dep *model.Deployment, created bool) {
@@ -367,18 +405,6 @@ func providerFor(target model.Target, defaultKey string) (provider.Provider, err
 	default:
 		return nil, fmt.Errorf("unsupported target kind %q", target.Kind)
 	}
-}
-
-func publicKeyFor(keyPath string) (string, error) {
-	raw, err := readFile(keyPath)
-	if err != nil {
-		return "", err
-	}
-	signer, err := ssh.ParsePrivateKey(raw)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))), nil
 }
 
 func shortSHA(sha string) string {

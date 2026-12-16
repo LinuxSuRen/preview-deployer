@@ -1,8 +1,10 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/LinuxSuRen/preview-deployer/internal/config"
 	"github.com/LinuxSuRen/preview-deployer/internal/model"
 )
 
@@ -47,5 +49,30 @@ func TestAptMirrorBlock(t *testing.T) {
 	want := "apt:\n  primary:\n    - arches: [default]\n      uri: https://mirrors.aliyun.com/ubuntu-ports\n"
 	if got != want {
 		t.Fatalf("aptMirrorBlock = %q, want %q", got, want)
+	}
+}
+
+func TestCloudInitUsesEnvironmentKeyAndRebuildsIdentity(t *testing.T) {
+	d := &Deployer{Cfg: &config.Config{}}
+	pub := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITESTKEY preview-deployer"
+	userData, metaData, err := d.cloudInit("demo-pr-7", pub)
+	if err != nil {
+		t.Fatalf("cloudInit: %v", err)
+	}
+	for _, want := range []string{
+		"hostname: demo-pr-7",
+		pub,                              // the per-environment public key is injected
+		"ssh_pwauth: false",              // no password login
+		"systemd-machine-id-setup",       // identity rebuilt per instance
+		"rm -f /etc/machine-id",          // ...including the DUID source
+		"/etc/preview-deployer-identity", // ...exactly once per instance
+		"docker-compose-v2",
+	} {
+		if !strings.Contains(userData, want) {
+			t.Fatalf("user-data missing %q:\n%s", want, userData)
+		}
+	}
+	if !strings.Contains(metaData, "instance-id: demo-pr-7") {
+		t.Fatalf("meta-data missing instance-id: %q", metaData)
 	}
 }

@@ -97,7 +97,11 @@ func (l *Libvirt) Create(ctx context.Context, spec VMSpec) (*VM, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := waitForSSH(ctx, host, ip, spec.SSHUser, l.KeyPath); err != nil {
+	vmKey := spec.SSHKeyPath
+	if vmKey == "" {
+		vmKey = l.KeyPath
+	}
+	if err := waitForSSH(ctx, host, ip, spec.SSHUser, vmKey); err != nil {
 		return nil, err
 	}
 	return &VM{Name: spec.Name, IP: ip}, nil
@@ -119,13 +123,16 @@ echo done`, name, name, strings.TrimRight(l.Target.WorkDir, "/"), name)
 }
 
 // SSH connects to the VM through the libvirt host.
-func (l *Libvirt) SSH(ctx context.Context, name, ip, user string) (SSHConn, error) {
+func (l *Libvirt) SSH(ctx context.Context, name, ip, user, keyPath string) (SSHConn, error) {
 	host, err := l.host(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if keyPath == "" {
+		keyPath = l.KeyPath
+	}
 	addr := net.JoinHostPort(ip, "22")
-	c, err := host.Jump(addr, user, l.KeyPath)
+	c, err := host.Jump(addr, user, keyPath)
 	if err != nil {
 		host.Close()
 		return nil, err

@@ -115,10 +115,13 @@ export const api = {
   deleteWebhookEndpoint: (id: number) =>
     request(`/webhook-endpoints/${id}`, { method: 'DELETE' }),
   getSettings: () => request<PollerStatus>('/settings'),
-  updateSettings: (pollInterval: string) =>
+  updateSettings: (pollInterval: string, reclaimOnFailure?: boolean) =>
     request<PollerStatus>('/settings', {
       method: 'PUT',
-      body: JSON.stringify({ poll_interval: pollInterval }),
+      body: JSON.stringify({
+        poll_interval: pollInterval,
+        ...(reclaimOnFailure === undefined ? {} : { reclaim_on_failure: reclaimOnFailure }),
+      }),
     }),
   pollNow: () => request('/settings/poll-now', { method: 'POST' }),
 }

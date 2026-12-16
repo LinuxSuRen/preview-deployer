@@ -17,6 +17,9 @@ type VMSpec struct {
 	MetaData  string
 	// SSHUser is the account created by cloud-init inside the VM.
 	SSHUser string
+	// SSHKeyPath is the private key of this environment, used to reach the VM.
+	// It is different from the key used to reach the libvirt host.
+	SSHKeyPath string
 }
 
 // VM is the created virtual machine.
@@ -30,7 +33,7 @@ type Provider interface {
 	Create(ctx context.Context, spec VMSpec) (*VM, error)
 	Destroy(ctx context.Context, name string) error
 	// SSH returns a client connected to the VM, jumping through the host.
-	SSH(ctx context.Context, name, ip, user string) (SSHConn, error)
+	SSH(ctx context.Context, name, ip, user, keyPath string) (SSHConn, error)
 }
 
 // SSHConn is the minimal command interface the deployer needs on a VM.

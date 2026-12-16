@@ -88,13 +88,16 @@ type Project struct {
 
 // Deployment is one preview environment bound to a pull request.
 type Deployment struct {
-	ID          uint       `gorm:"primaryKey" json:"id"`
-	ProjectID   uint       `gorm:"index:idx_active,unique,where:destroyed_at IS NULL" json:"project_id"`
-	PRNumber    int        `gorm:"index:idx_active,unique,where:destroyed_at IS NULL" json:"pr_number"`
-	HeadSHA     string     `gorm:"size:64" json:"head_sha"`
-	HeadRef     string     `gorm:"size:255" json:"head_ref"`
-	VMName      string     `gorm:"size:128" json:"vm_name"`
-	VMIP        string     `gorm:"size:64" json:"vm_ip"`
+	ID        uint   `gorm:"primaryKey" json:"id"`
+	ProjectID uint   `gorm:"index:idx_active,unique,where:destroyed_at IS NULL" json:"project_id"`
+	PRNumber  int    `gorm:"index:idx_active,unique,where:destroyed_at IS NULL" json:"pr_number"`
+	HeadSHA   string `gorm:"size:64" json:"head_sha"`
+	HeadRef   string `gorm:"size:255" json:"head_ref"`
+	VMName    string `gorm:"size:128" json:"vm_name"`
+	VMIP      string `gorm:"size:64" json:"vm_ip"`
+	// SSHKeyPath is the private key generated for this environment alone. It is
+	// deleted together with the VM.
+	SSHKeyPath  string     `gorm:"size:255" json:"ssh_key_path"`
 	ImageRef    string     `gorm:"size:255" json:"image_ref"`
 	Status      string     `gorm:"size:32" json:"status"`
 	HealthURL   string     `gorm:"size:255" json:"health_url"`

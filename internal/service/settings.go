@@ -11,6 +11,15 @@ import (
 // SettingPollInterval stores the reconcile interval as a Go duration string.
 const SettingPollInterval = "poll_interval"
 
+// SettingReclaimOnFailure decides whether a failed deployment destroys its VM.
+const SettingReclaimOnFailure = "reclaim_on_failure"
+
+// ReclaimOnFailure reports whether a failed deployment must recycle its VM.
+// Off by default: a failed VM stays around for debugging until opted in.
+func ReclaimOnFailure(db *gorm.DB) bool {
+	return GetSetting(db, SettingReclaimOnFailure, "false") == "true"
+}
+
 // GetSetting returns a persisted setting, or def when it was never stored.
 func GetSetting(db *gorm.DB, key, def string) string {
 	var s model.Setting

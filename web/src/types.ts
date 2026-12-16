@@ -84,4 +84,5 @@ export interface PollerStatus {
   poll_running: boolean
   poll_last_run: string | null
   poll_last_error: string
+  reclaim_on_failure: boolean
 }
