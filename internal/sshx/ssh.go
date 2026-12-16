@@ -56,6 +56,11 @@ func (c *Client) Jump(addr, user, keyPath string) (*Client, error) {
 
 // Run executes a command and returns combined stdout+stderr.
 func (c *Client) Run(cmd string) (string, error) {
+	return c.RunInput(cmd, "")
+}
+
+// RunInput executes a command with stdin and returns combined stdout+stderr.
+func (c *Client) RunInput(cmd, input string) (string, error) {
 	session, err := c.client.NewSession()
 	if err != nil {
 		return "", err
@@ -64,7 +69,13 @@ func (c *Client) Run(cmd string) (string, error) {
 	var buf bytes.Buffer
 	session.Stdout = &buf
 	session.Stderr = &buf
-	err = session.Run(cmd)
+	if input != "" {
+		session.Stdin = strings.NewReader(input)
+	}
+	// Merge the streams in the remote shell as well: docker writes its errors on
+	// stderr and some of them were lost on the way, leaving failures with an
+	// empty message that told the operator nothing.
+	err = session.Run("{ " + cmd + "; } 2>&1")
 	out := buf.String()
 	if err != nil {
 		return out, fmt.Errorf("command failed: %w: %s", err, strings.TrimSpace(out))

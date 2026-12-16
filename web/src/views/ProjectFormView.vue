@@ -16,8 +16,10 @@ const form = reactive({
   repo_full_name: props.project?.repo_full_name ?? '',
   target_id: props.project?.target_id ?? 0,
   compose_file: props.project?.compose_file ?? 'docker-compose.yml',
-  image_repo: props.project?.image_repo ?? '',
   image_tag_template: props.project?.image_tag_template ?? 'pr-{number}-{sha}',
+  registry_host: props.project?.registry_host ?? '',
+  registry_user: props.project?.registry_user ?? '',
+  registry_password: '',
   labels: props.project?.labels ?? '',
   branches: props.project?.branches ?? '',
   preview_port: props.project?.preview_port ?? 8080,
@@ -80,10 +82,26 @@ onMounted(loadTargets)
           </el-select>
         </el-form-item>
         <el-form-item label="compose 文件"><el-input v-model="form.compose_file" /></el-form-item>
-        <el-form-item label="镜像仓库"><el-input v-model="form.image_repo" placeholder="ghcr.io/owner/repo" /></el-form-item>
-        <el-form-item label="镜像 Tag">
+        <el-form-item label="镜像 Tag 模板">
           <el-input v-model="form.image_tag_template" placeholder="pr-{number}-{sha}" />
-          <span class="muted">可用占位符：{number}、{sha}、{branch}</span>
+          <span class="muted">
+            只注入 tag，不写死镜像：compose 里用 PREVIEW_TAG 引用，一个项目可以有多个镜像。
+            可用占位符：{number}、{sha}、{branch}、{ref}；另有 PREVIEW_SHA / PREVIEW_SHORT_SHA /
+            PREVIEW_BRANCH / PREVIEW_PR / PREVIEW_REF / PREVIEW_REGISTRY 可直接使用。
+          </span>
+        </el-form-item>
+        <el-form-item label="镜像认证">
+          <div style="width: 100%">
+            <el-input v-model="form.registry_host" placeholder="仓库地址，例如 ghcr.io（留空表示无需认证）" />
+            <el-input v-model="form.registry_user" placeholder="用户名" style="margin-top: 8px" />
+            <el-input
+              v-model="form.registry_password"
+              type="password"
+              show-password
+              style="margin-top: 8px"
+              :placeholder="project?.registry_configured ? '凭据已配置，留空表示不修改' : '密码或 Token（仅用于 docker login）'"
+            />
+          </div>
         </el-form-item>
         <el-form-item label="触发标签">
           <el-input v-model="form.labels" placeholder="留空表示全部 PR；多个用逗号分隔，需同时具备" />

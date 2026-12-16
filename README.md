@@ -24,11 +24,12 @@
 | PR 生命周期 | 监听 `opened` / `reopened` / `synchronize` / `closed` 自动创建与回收环境 |
 | 虚拟机提供方 | `libvirt` 实现，位于 `provider.Provider` 接口之后，可扩展到其他系统 |
 | 自动就绪 | 新增项目即开始监听，Webhook 地址与密钥在界面上一键复制 |
-| 镜像约定 | 消费目标仓库 CI 推送的 PR 镜像，tag 模板默认 `pr-{number}-{sha}` |
+| 多镜像 + tag 注入 | 项目不绑定单个镜像：只渲染一个 **tag**（默认 `pr-{number}-{sha}`，支持 `{branch}` / `{ref}`），compose 里用 `${PREVIEW_TAG}` 给任意多个镜像复用 |
+| 镜像认证 | 项目可填仓库地址/用户名/密码（或 Token），部署时在虚拟机里 `docker login`；密码用 AES-GCM 加密存储、永不通过接口返回 |
 | 标签门禁 | 项目可配置必需标签（多个用逗号分隔），PR 未同时具备则跳过，避免 VM 被大量 PR 占满 |
 | 轮询兜底 | 收不到 webhook（如局域网部署）时可开启定时轮询：按间隔拉取 open PR 对账，间隔在设置页可改、无需重启 |
 | 失败回收 | 可在设置页开启「部署失败后销毁虚拟机」；默认关闭，失败现场保留便于排查 |
-| 状态回帖 | 就绪、失败、回收都会回到 PR 留言；失败写明原因与镜像/提交，回收写明为什么被销毁 |
+| 状态回帖 | 就绪、失败、回收都会回到 PR 留言；失败写明原因与镜像 tag/提交，回收写明为什么被销毁 |
 | 分支环境 | 项目可配置「监控分支」列表（逗号分隔）：分支有新提交就重建环境（push 事件或轮询发现），分支删除或从配置移除即回收 |
 | 查找过滤 | 预览环境列表支持按关键字（分支 / PR 号 / 镜像 / 提交）、状态、来源（PR / 分支）筛选 |
 | fork PR | 从 PR 所在的 fork 仓库读取 compose；按提交取文件失败（ref 不存在）时回退到分支名 |
@@ -55,7 +56,7 @@ GitHub ──webhook──▶ POST /hooks/github ──▶ Deployer
           预览虚拟机（cloud-init 装 docker）
                     │
                     ▼
-        PREVIEW_IMAGE=<PR 镜像> docker compose up -d
+        PREVIEW_TAG=<镜像 tag> docker compose up -d
 ```
 
 详细设计见 [docs/设计说明.md](docs/设计说明.md)。
@@ -93,15 +94,29 @@ make dev       # 一条命令启动前后端，Ctrl-C 一起退出
 
 ### compose 文件约定
 
-deployer 会把仓库中的 compose 文件写到虚拟机 `/opt/preview/docker-compose.yml`，并以环境变量注入 PR 镜像，因此 compose 里这样引用即可：
+deployer 会把仓库中的 compose 文件写到虚拟机 `/opt/preview/docker-compose.yml`，并写入 `/opt/preview/.env` 注入下列变量，因此 compose 里这样引用即可（一个项目可以有多个镜像）：
 
 ```yaml
 services:
   app:
-    image: ${PREVIEW_IMAGE}
+    image: ghcr.io/acme/app:${PREVIEW_TAG}
+  web:
+    image: ghcr.io/acme/web:${PREVIEW_TAG}
     ports:
       - "8080:8080"
 ```
+
+注入的变量：
+
+| 变量 | 含义 |
+|---|---|
+| `PREVIEW_TAG` | 由项目「镜像 Tag 模板」渲染，默认 `pr-{number}-{sha}`，支持 `{number}` `{sha}` `{branch}` `{ref}` |
+| `PREVIEW_SHA` / `PREVIEW_SHORT_SHA` | 完整 / 8 位提交 SHA |
+| `PREVIEW_BRANCH` / `PREVIEW_REF` | 分支名 / 引用名（PR 分支也有值） |
+| `PREVIEW_PR` | PR 号（分支环境为 0） |
+| `PREVIEW_REGISTRY` | 项目配置的镜像仓库地址（未配置则不注入） |
+
+私有镜像：在「项目 → 镜像认证」填仓库地址、用户名、密码（或 Token），部署器会在虚拟机里先 `docker login`（密码走 stdin，不落盘到 compose）。
 
 ## API
 

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/LinuxSuRen/preview-deployer/internal/model"
@@ -27,18 +28,18 @@ func TestVMNameForBranch(t *testing.T) {
 	}
 }
 
-func TestImageRefForBranch(t *testing.T) {
+func TestImageTagForBranch(t *testing.T) {
 	d := &Deployer{}
 	branch := PREvent{Branch: "feature/x", HeadSHA: "0123456789abcdef"}
 
-	project := &model.Project{ImageRepo: "ghcr.io/acme/app", ImageTagTemplate: "{branch}-{sha}"}
-	if got, want := d.imageRef(project, branch), "ghcr.io/acme/app:feature-x-01234567"; got != want {
+	project := &model.Project{ImageTagTemplate: "{branch}-{sha}"}
+	if got, want := d.imageTag(project, branch), "feature-x-01234567"; got != want {
 		t.Fatalf("branch tag = %q, want %q", got, want)
 	}
 
 	// The default template still works for branches; {number} becomes 0.
-	defaulted := &model.Project{ImageRepo: "ghcr.io/acme/app"}
-	if got, want := d.imageRef(defaulted, branch), "ghcr.io/acme/app:pr-0-01234567"; got != want {
+	defaulted := &model.Project{}
+	if got, want := d.imageTag(defaulted, branch), "pr-0-01234567"; got != want {
 		t.Fatalf("default branch tag = %q, want %q", got, want)
 	}
 }
@@ -98,4 +99,31 @@ func repeat(value string, n int) string {
 		out = append(out, value...)
 	}
 	return string(out)
+}
+
+func TestComposeEnvPublishesFacts(t *testing.T) {
+	project := &model.Project{RegistryHost: "ghcr.io"}
+	dep := &model.Deployment{ImageRef: "pr-7-01234567", HeadSHA: "0123456789abcdef",
+		HeadRef: "feat/x", Branch: "main", PRNumber: 7}
+	env := composeEnv(project, dep)
+	joined := strings.Join(env, "\n")
+	for _, want := range []string{
+		"PREVIEW_TAG=pr-7-01234567",
+		"PREVIEW_SHA=0123456789abcdef",
+		"PREVIEW_SHORT_SHA=01234567",
+		"PREVIEW_REF=feat/x",
+		"PREVIEW_BRANCH=main",
+		"PREVIEW_PR=7",
+		"PREVIEW_REGISTRY=ghcr.io",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("compose env missing %q:\n%s", want, joined)
+		}
+	}
+
+	// No credentials configured: no registry variable is published.
+	plain := strings.Join(composeEnv(&model.Project{}, dep), "\n")
+	if strings.Contains(plain, "PREVIEW_REGISTRY") {
+		t.Fatalf("registry variable must be absent without credentials:\n%s", plain)
+	}
 }

@@ -88,8 +88,11 @@ onMounted(load)
     <div class="block">
       <el-table :data="rows" v-loading="loading" row-key="id" empty-text="还没有项目">
         <el-table-column prop="repo_full_name" label="仓库" min-width="200" />
-        <el-table-column prop="image_repo" label="镜像仓库" min-width="200">
-          <template #default="{ row }"><span class="mono">{{ row.image_repo }}</span></template>
+        <el-table-column label="镜像认证" min-width="180">
+          <template #default="{ row }">
+            <span v-if="row.registry_configured" class="mono">{{ row.registry_host }}</span>
+            <span v-else class="muted">未配置</span>
+          </template>
         </el-table-column>
         <el-table-column label="规格" width="180">
           <template #default="{ row }">{{ row.cpu }}c / {{ row.memory_mb }}MB / {{ row.disk_gb }}G</template>

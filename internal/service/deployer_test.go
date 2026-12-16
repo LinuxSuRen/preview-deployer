@@ -10,20 +10,20 @@ import (
 	"github.com/LinuxSuRen/preview-deployer/internal/model"
 )
 
-func TestImageRefUsesPRNumberAndShortSHA(t *testing.T) {
+func TestImageTagUsesPRNumberAndShortSHA(t *testing.T) {
 	d := &Deployer{}
-	project := &model.Project{ImageRepo: "ghcr.io/acme/app", ImageTagTemplate: "pr-{number}-{sha}"}
-	got := d.imageRef(project, PREvent{Number: 42, HeadSHA: "0123456789abcdef"})
-	if want := "ghcr.io/acme/app:pr-42-01234567"; got != want {
+	project := &model.Project{ImageTagTemplate: "pr-{number}-{sha}"}
+	got := d.imageTag(project, PREvent{Number: 42, HeadSHA: "0123456789abcdef"})
+	if want := "pr-42-01234567"; got != want {
 		t.Fatalf("imageRef = %q, want %q", got, want)
 	}
 }
 
-func TestImageRefDefaultTemplate(t *testing.T) {
+func TestImageTagDefaultTemplate(t *testing.T) {
 	d := &Deployer{}
-	project := &model.Project{ImageRepo: "registry.local/app"}
-	got := d.imageRef(project, PREvent{Number: 7, HeadSHA: "deadbeefcafe"})
-	if want := "registry.local/app:pr-7-deadbeef"; got != want {
+	project := &model.Project{}
+	got := d.imageTag(project, PREvent{Number: 7, HeadSHA: "deadbeefcafe"})
+	if want := "pr-7-deadbeef"; got != want {
 		t.Fatalf("imageRef = %q, want %q", got, want)
 	}
 }

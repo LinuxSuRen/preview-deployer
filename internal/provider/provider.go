@@ -42,6 +42,8 @@ type Provider interface {
 // SSHConn is the minimal command interface the deployer needs on a VM.
 type SSHConn interface {
 	Run(cmd string) (string, error)
+	// RunInput feeds stdin to the command (used for docker login).
+	RunInput(cmd, input string) (string, error)
 	RunScript(script string) (string, error)
 	WriteFile(path, content string) error
 	// Shell opens an interactive shell (PTY) on the VM.

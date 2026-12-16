@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/LinuxSuRen/preview-deployer/internal/model"
+	"github.com/LinuxSuRen/preview-deployer/internal/service"
 	"github.com/LinuxSuRen/preview-deployer/pkg/auth"
 )
 
@@ -16,8 +17,10 @@ type projectRequest struct {
 	TargetID         uint   `json:"target_id" binding:"required"`
 	DeployMode       string `json:"deploy_mode"`
 	ComposeFile      string `json:"compose_file"`
-	ImageRepo        string `json:"image_repo" binding:"required"`
 	ImageTagTemplate string `json:"image_tag_template"`
+	RegistryHost     string `json:"registry_host"`
+	RegistryUser     string `json:"registry_user"`
+	RegistryPassword string `json:"registry_password"`
 	Labels           string `json:"labels"`
 	Branches         string `json:"branches"`
 	PreviewPort      int    `json:"preview_port"`
@@ -35,7 +38,15 @@ func (h *Handler) ListProjects(c *gin.Context) {
 	var total int64
 	h.DB.Model(&model.Project{}).Count(&total)
 	h.DB.Order("id desc").Offset((page - 1) * size).Limit(size).Find(&items)
+	markRegistryConfigured(items)
 	paged(c, items, total, page, size)
+}
+
+// markRegistryConfigured fills the response flag without exposing the secret.
+func markRegistryConfigured(projects []model.Project) {
+	for i := range projects {
+		projects[i].RegistryConfigured = projects[i].RegistryHost != "" && projects[i].RegistryPassword != ""
+	}
 }
 
 // CreateProject starts watching a repository. The webhook secret is generated
@@ -55,12 +66,19 @@ func (h *Handler) CreateProject(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "secret_failed", "创建项目失败，请稍后重试")
 		return
 	}
+	sealed, err := service.SealSecret(h.Cfg.JWTSecret, req.RegistryPassword)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "secret", "镜像仓库凭据无法保存")
+		return
+	}
 	project := model.Project{
 		Name: req.Name, RepoFullName: req.RepoFullName, WebhookSecret: secret,
 		TargetID: req.TargetID, DeployMode: defaultStr(req.DeployMode, model.DeployModeCompose),
 		ComposeFile:      defaultStr(req.ComposeFile, "docker-compose.yml"),
-		ImageRepo:        req.ImageRepo,
 		ImageTagTemplate: defaultStr(req.ImageTagTemplate, "pr-{number}-{sha}"),
+		RegistryHost:     strings.TrimSpace(req.RegistryHost),
+		RegistryUser:     strings.TrimSpace(req.RegistryUser),
+		RegistryPassword: sealed,
 		Labels:           req.Labels,
 		Branches:         req.Branches,
 		PreviewPort:      defaultInt(req.PreviewPort, 8080),
@@ -102,7 +120,22 @@ func (h *Handler) UpdateProject(c *gin.Context) {
 	if req.ComposeFile != "" {
 		project.ComposeFile = req.ComposeFile
 	}
-	project.ImageRepo = req.ImageRepo
+	// Credentials: host/user are replaced together with the (optional) password.
+	// An empty host clears the whole credential set; an empty password keeps the
+	// stored one so editing other fields never wipes the secret.
+	project.RegistryHost = strings.TrimSpace(req.RegistryHost)
+	project.RegistryUser = strings.TrimSpace(req.RegistryUser)
+	if project.RegistryHost == "" {
+		project.RegistryUser = ""
+		project.RegistryPassword = ""
+	} else if req.RegistryPassword != "" {
+		sealed, err := service.SealSecret(h.Cfg.JWTSecret, req.RegistryPassword)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "secret", "镜像仓库凭据无法保存")
+			return
+		}
+		project.RegistryPassword = sealed
+	}
 	if req.ImageTagTemplate != "" {
 		project.ImageTagTemplate = req.ImageTagTemplate
 	}

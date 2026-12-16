@@ -28,8 +28,10 @@ export interface Project {
   target_id: number
   deploy_mode: string
   compose_file: string
-  image_repo: string
   image_tag_template: string
+  registry_host: string
+  registry_user: string
+  registry_configured: boolean
   labels: string
   branches: string
   preview_port: number

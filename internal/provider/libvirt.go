@@ -142,7 +142,10 @@ type jumpConn struct {
 	host   *sshx.Client
 }
 
-func (j *jumpConn) Run(cmd string) (string, error)          { return j.client.Run(cmd) }
+func (j *jumpConn) Run(cmd string) (string, error) { return j.client.Run(cmd) }
+func (j *jumpConn) RunInput(cmd, input string) (string, error) {
+	return j.client.RunInput(cmd, input)
+}
 func (j *jumpConn) RunScript(script string) (string, error) { return j.client.RunScript(script) }
 func (j *jumpConn) WriteFile(path, content string) error    { return j.client.WriteFile(path, content) }
 func (j *jumpConn) Shell(term string, rows, cols int) (ShellConn, error) {

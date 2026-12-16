@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -165,7 +166,7 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	d.Events.Emit(EventVMCreated, &project.ID, &dep.ID, "预览虚拟机已创建",
 		map[string]any{"vm": vm.Name, "ip": vm.IP})
 
-	dep.ImageRef = d.imageRef(project, ev)
+	dep.ImageRef = d.imageTag(project, ev)
 	d.DB.Save(dep)
 
 	if err := d.deployCompose(deployCtx, prov, project, dep); err != nil {
@@ -234,21 +235,63 @@ func (d *Deployer) activeDeploymentByRef(projectID uint, refKey string) *model.D
 	return &dep
 }
 
-func (d *Deployer) imageRef(project *model.Project, ev PREvent) string {
+// imageTag renders the tag shared by every image of the project. A project may
+// contain several images, so the deployer no longer names one image: the compose
+// file references PREVIEW_TAG (or the other PREVIEW_* variables).
+func (d *Deployer) imageTag(project *model.Project, ev PREvent) string {
 	tmpl := project.ImageTagTemplate
 	if tmpl == "" {
 		tmpl = "pr-{number}-{sha}"
 	}
-	sha := ev.HeadSHA
-	if len(sha) > 8 {
-		sha = sha[:8]
-	}
 	tag := strings.NewReplacer(
-		"{number}", fmt.Sprintf("%d", ev.Number),
-		"{sha}", sha,
+		"{number}", strconv.Itoa(ev.Number),
+		"{sha}", shortSHA(ev.HeadSHA),
 		"{branch}", sanitizeImageTag(ev.Branch),
+		"{ref}", sanitizeImageTag(ev.HeadRef),
 	).Replace(tmpl)
-	return fmt.Sprintf("%s:%s", project.ImageRepo, sanitizeImageTag(tag))
+	return sanitizeImageTag(tag)
+}
+
+// composeEnv renders the variables handed to the compose file. The deployer only
+// publishes facts about the build being previewed; which images exist and how
+// they are named is up to the compose file.
+func composeEnv(project *model.Project, dep *model.Deployment) []string {
+	env := []string{
+		"PREVIEW_TAG=" + dep.ImageRef,
+		"PREVIEW_SHA=" + dep.HeadSHA,
+		"PREVIEW_SHORT_SHA=" + shortSHA(dep.HeadSHA),
+		"PREVIEW_REF=" + dep.HeadRef,
+		"PREVIEW_BRANCH=" + dep.Branch,
+		"PREVIEW_PR=" + strconv.Itoa(dep.PRNumber),
+	}
+	if project.RegistryHost != "" {
+		env = append(env, "PREVIEW_REGISTRY="+project.RegistryHost)
+	}
+	return env
+}
+
+// registryLogin signs the VM in to the project registry, if credentials are
+// configured. The password is passed on stdin so it never appears in a process
+// list or the compose file.
+func (d *Deployer) registryLogin(project *model.Project, conn provider.SSHConn) error {
+	if project.RegistryHost == "" || project.RegistryUser == "" || project.RegistryPassword == "" {
+		return nil
+	}
+	password, err := OpenSecret(d.Cfg.JWTSecret, project.RegistryPassword)
+	if err != nil {
+		return fmt.Errorf("解密镜像仓库凭据失败: %w", err)
+	}
+	cmd := fmt.Sprintf("docker login %s --username %s --password-stdin",
+		shellQuote(project.RegistryHost), shellQuote(project.RegistryUser))
+	if out, err := conn.RunInput(cmd, password+"\n"); err != nil {
+		return fmt.Errorf("docker login %s: %w: %s", project.RegistryHost, err, strings.TrimSpace(out))
+	}
+	return nil
+}
+
+// shellQuote wraps a value in single quotes for safe use on a remote shell.
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'"'"'`) + "'"
 }
 
 // sanitizeImageTag makes a value usable as a Docker tag: lowercase, only
@@ -398,6 +441,14 @@ func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, pr
 	if err := conn.WriteFile("/opt/preview/docker-compose.yml", string(content)); err != nil {
 		return fmt.Errorf("upload compose file: %w", err)
 	}
+	// docker compose reads .env automatically; writing it keeps the values
+	// visible to anyone debugging the VM.
+	if err := conn.WriteFile("/opt/preview/.env", strings.Join(composeEnv(project, dep), "\n")+"\n"); err != nil {
+		return fmt.Errorf("upload compose env: %w", err)
+	}
+	if err := d.registryLogin(project, conn); err != nil {
+		return err
+	}
 	ready, err := waitDocker(ctx, conn)
 	if err != nil {
 		return err
@@ -405,9 +456,13 @@ func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, pr
 	if !ready {
 		return errors.New("docker 未在预期时间内就绪，请确认云镜像可安装 docker.io")
 	}
-	cmd := fmt.Sprintf("cd /opt/preview && PREVIEW_IMAGE='%s' docker compose up -d --remove-orphans", dep.ImageRef)
+	cmd := "cd /opt/preview && docker compose up -d --remove-orphans 2>&1"
 	if out, err := conn.Run(cmd); err != nil {
-		return fmt.Errorf("docker compose up: %w: %s", err, out)
+		// Pull failures are the common case and compose reports them on stderr;
+		// add a one line status summary so the deployment error is actionable.
+		status, _ := conn.Run("cd /opt/preview && docker compose ps --format '{{.Service}} {{.State}} {{.Status}}' 2>&1 | head -5")
+		return fmt.Errorf("docker compose up @ tag %s: %w: %s %s", dep.ImageRef, err,
+			strings.TrimSpace(out), strings.TrimSpace(status))
 	}
 	return nil
 }
@@ -528,7 +583,7 @@ func (d *Deployer) comment(project *model.Project, dep *model.Deployment, body s
 
 // readyCommentBody renders the comment posted when an environment is ready.
 func readyCommentBody(dep *model.Deployment) string {
-	return fmt.Sprintf("✅ **预览环境已就绪**\n\n| 项目 | 值 |\n|---|---|\n| 镜像 | `%s` |\n| 虚拟机 | `%s` |\n| 地址 | %s |\n| 提交 | `%s` |",
+	return fmt.Sprintf("✅ **预览环境已就绪**\n\n| 项目 | 值 |\n|---|---|\n| 镜像 Tag | `%s` |\n| 虚拟机 | `%s` |\n| 地址 | %s |\n| 提交 | `%s` |",
 		dep.ImageRef, dep.VMName, dep.HealthURL, shortSHA(dep.HeadSHA))
 }
 
@@ -541,7 +596,7 @@ func failedCommentBody(dep *model.Deployment, reason string) string {
 	b.WriteString("| 项目 | 值 |\n|---|---|\n")
 	b.WriteString(fmt.Sprintf("| 提交 | `%s` |\n", shortSHA(dep.HeadSHA)))
 	if dep.ImageRef != "" {
-		b.WriteString(fmt.Sprintf("| 镜像 | `%s` |\n", dep.ImageRef))
+		b.WriteString(fmt.Sprintf("| 镜像 Tag | `%s` |\n", dep.ImageRef))
 	}
 	if dep.VMName != "" {
 		b.WriteString(fmt.Sprintf("| 虚拟机 | `%s` |\n", dep.VMName))

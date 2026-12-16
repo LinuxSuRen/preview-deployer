@@ -73,10 +73,17 @@ type Project struct {
 	DeployMode    string `gorm:"size:16;default:compose" json:"deploy_mode"`
 	// ComposeFile is the path of docker-compose.yml inside the repository.
 	ComposeFile string `gorm:"size:255;default:docker-compose.yml" json:"compose_file"`
-	// ImageRepo is the registry repository CI pushes PR images to.
-	ImageRepo string `gorm:"size:255" json:"image_repo"`
-	// ImageTagTemplate produces the PR image tag. Supports {number} and {sha}.
+	// ImageTagTemplate renders the tag shared by every image of the project.
+	// A project may contain several images, so the deployer publishes the tag as
+	// PREVIEW_TAG instead of hard coding one image reference.
 	ImageTagTemplate string `gorm:"size:128;default:pr-{number}-{sha}" json:"image_tag_template"`
+	// RegistryHost/User/Password let the VM pull from a private registry. The
+	// password is stored encrypted (see service.SealSecret) and never returned.
+	RegistryHost     string `gorm:"size:255" json:"registry_host"`
+	RegistryUser     string `gorm:"size:255" json:"registry_user"`
+	RegistryPassword string `gorm:"size:512" json:"-"`
+	// RegistryConfigured is computed for API responses, not stored.
+	RegistryConfigured bool `gorm:"-" json:"registry_configured"`
 	// Labels is a comma separated list of pull request labels. When set, a PR
 	// must carry every one of them before an environment is created, so a repo
 	// can keep most PRs from consuming a VM. Empty means "no filtering".
