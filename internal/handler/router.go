@@ -51,6 +51,9 @@ func NewRouter(h *Handler, cfg *config.Config) *gin.Engine {
 	admin.GET("/webhook-endpoints", h.ListWebhookEndpoints)
 	admin.POST("/webhook-endpoints", h.CreateWebhookEndpoint)
 	admin.DELETE("/webhook-endpoints/:id", h.DeleteWebhookEndpoint)
+	admin.GET("/settings", h.GetSettings)
+	admin.PUT("/settings", h.UpdateSettings)
+	admin.POST("/settings/poll-now", h.PollNow)
 
 	// Serve the embedded SPA; unknown API paths must stay JSON.
 	spa := web.Handler()

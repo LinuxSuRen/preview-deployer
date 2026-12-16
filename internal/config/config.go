@@ -31,6 +31,10 @@ type Config struct {
 	// mirror can be slow enough (measured ~70 KB/s vs ~2.7 MB/s) that the
 	// install never finishes inside DEPLOY_TIMEOUT.
 	APTMirror string
+	// PollInterval is the default reconcile interval used when the operator has
+	// not set one in the UI. Zero disables polling: without a reachable webhook
+	// a LAN deployment would otherwise never notice a new pull request.
+	PollInterval time.Duration
 }
 
 // Load builds the configuration, creating the data directory when missing.
@@ -46,6 +50,7 @@ func Load() (*Config, error) {
 		DeployTimeout: envDuration("DEPLOY_TIMEOUT", 20*time.Minute),
 		HealthTimeout: envDuration("HEALTH_TIMEOUT", 5*time.Minute),
 		APTMirror:     os.Getenv("APT_MIRROR"),
+		PollInterval:  envDuration("POLL_INTERVAL", 0),
 	}
 	if err := os.MkdirAll(c.DataDir, 0o750); err != nil {
 		return nil, err

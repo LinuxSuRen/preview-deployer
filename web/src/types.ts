@@ -77,3 +77,11 @@ export interface WebhookEndpoint {
   events: string
   enabled: boolean
 }
+
+export interface PollerStatus {
+  poll_interval: string
+  poll_enabled: boolean
+  poll_running: boolean
+  poll_last_run: string | null
+  poll_last_error: string
+}

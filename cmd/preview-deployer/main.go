@@ -49,7 +49,14 @@ func main() {
 	gh := service.NewGitHub(cfg.GitHubToken, cfg.GitHubAPIBase)
 	events := &service.Events{DB: gdb}
 	deployer := service.NewDeployer(gdb, cfg, gh, events)
-	h := handler.New(gdb, cfg, deployer, events)
+	poller := service.NewPoller(gdb, cfg, gh, deployer)
+	h := handler.New(gdb, cfg, deployer, events, poller)
+
+	// Polling is the fallback for installations that GitHub cannot reach (a LAN
+	// service receives no webhooks). Cancelled together with the HTTP server.
+	bgCtx, stopBackground := context.WithCancel(context.Background())
+	defer stopBackground()
+	poller.Start(bgCtx)
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -70,5 +77,6 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)
+	stopBackground()
 	logger.Info("preview-deployer stopped")
 }

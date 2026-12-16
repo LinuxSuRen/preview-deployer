@@ -1,0 +1,64 @@
+package handler
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/LinuxSuRen/preview-deployer/internal/logger"
+	"github.com/LinuxSuRen/preview-deployer/internal/service"
+)
+
+// minPollInterval keeps a typo from turning the poller into a GitHub API
+// hammer: each pass lists PRs for every enabled project.
+const minPollInterval = 30 * time.Second
+
+type settingsRequest struct {
+	PollInterval string `json:"poll_interval"`
+}
+
+// GetSettings returns the runtime knobs plus the poller state.
+func (h *Handler) GetSettings(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"data": h.Poller.Status()})
+}
+
+// UpdateSettings persists runtime knobs. The poller re-reads the interval on
+// every check, so a change applies without a restart.
+func (h *Handler) UpdateSettings(c *gin.Context) {
+	var req settingsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_body", "请求体不是合法 JSON")
+		return
+	}
+	raw := strings.TrimSpace(req.PollInterval)
+	if raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_interval", "轮询间隔格式不合法，例如 30s、5m、1h，0 表示关闭")
+			return
+		}
+		if d < 0 || (d > 0 && d < minPollInterval) {
+			fail(c, http.StatusBadRequest, "invalid_interval", "轮询间隔不能小于 30s")
+			return
+		}
+	}
+	if err := service.SetSetting(h.DB, service.SettingPollInterval, raw); err != nil {
+		fail(c, http.StatusInternalServerError, "save_failed", "保存设置失败，请稍后重试")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": h.Poller.Status()})
+}
+
+// PollNow runs one reconcile pass in the background, for operators who do not
+// want to wait for the next interval.
+func (h *Handler) PollNow(c *gin.Context) {
+	go func() {
+		if err := h.Poller.RunOnce(context.Background()); err != nil {
+			logger.Warn("manual poll failed", "err", err)
+		}
+	}()
+	c.JSON(http.StatusAccepted, gin.H{"data": gin.H{"started": true}})
+}

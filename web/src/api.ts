@@ -1,4 +1,4 @@
-import type { Deployment, EventItem, Page, Project, Target, User, WebhookEndpoint } from './types'
+import type { Deployment, EventItem, Page, PollerStatus, Project, Target, User, WebhookEndpoint } from './types'
 
 const TIMEOUT_MS = 15000
 const TOKEN_KEY = 'preview-deployer-token'
@@ -114,4 +114,11 @@ export const api = {
     request('/webhook-endpoints', { method: 'POST', body: JSON.stringify(body) }),
   deleteWebhookEndpoint: (id: number) =>
     request(`/webhook-endpoints/${id}`, { method: 'DELETE' }),
+  getSettings: () => request<PollerStatus>('/settings'),
+  updateSettings: (pollInterval: string) =>
+    request<PollerStatus>('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ poll_interval: pollInterval }),
+    }),
+  pollNow: () => request('/settings/poll-now', { method: 'POST' }),
 }

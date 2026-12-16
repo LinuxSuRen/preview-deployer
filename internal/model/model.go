@@ -125,3 +125,10 @@ type WebhookEndpoint struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// Setting is a runtime-adjustable knob persisted across restarts, so operators
+// can change it from the UI instead of editing the service environment.
+type Setting struct {
+	Key   string `gorm:"primaryKey;size:64"`
+	Value string `gorm:"size:255"`
+}

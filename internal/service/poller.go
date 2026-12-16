@@ -1,0 +1,260 @@
+package service
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/LinuxSuRen/preview-deployer/internal/config"
+	"github.com/LinuxSuRen/preview-deployer/internal/logger"
+	"github.com/LinuxSuRen/preview-deployer/internal/model"
+)
+
+// checkEvery is how often the poller looks at the configured interval. Reading
+// one row every 15s is cheap and lets the UI change the interval without a
+// restart.
+const checkEvery = 15 * time.Second
+
+// Poller reconciles registered projects against the open pull requests on
+// GitHub. It exists because a deployment inside a LAN usually cannot receive
+// GitHub webhooks: without it, a PR would never get a preview environment.
+type Poller struct {
+	DB       *gorm.DB
+	Cfg      *config.Config
+	GitHub   *GitHub
+	Deployer *Deployer
+
+	runMu    sync.Mutex // only one reconcile pass at a time
+	statusMu sync.RWMutex
+	lastRun  time.Time
+	lastErr  string
+	running  bool
+}
+
+// NewPoller builds a poller for the given dependencies.
+func NewPoller(db *gorm.DB, cfg *config.Config, gh *GitHub, d *Deployer) *Poller {
+	return &Poller{DB: db, Cfg: cfg, GitHub: gh, Deployer: d}
+}
+
+// PollerStatus is what the UI shows to make polling observable.
+type PollerStatus struct {
+	// Interval is the effective interval, "" or "0s" when disabled.
+	Interval string `json:"poll_interval"`
+	Enabled  bool   `json:"poll_enabled"`
+	Running  bool   `json:"poll_running"`
+	// LastRun is when the last pass started, nil when it never ran.
+	LastRun   *time.Time `json:"poll_last_run"`
+	LastError string     `json:"poll_last_error"`
+}
+
+// Interval reports the effective interval (zero when polling is disabled).
+func (p *Poller) Interval() time.Duration {
+	return pollInterval(p.DB, p.Cfg.PollInterval)
+}
+
+// Status snapshots the poller so the UI can explain why nothing happened.
+func (p *Poller) Status() PollerStatus {
+	d := p.Interval()
+	p.statusMu.RLock()
+	defer p.statusMu.RUnlock()
+	st := PollerStatus{
+		Interval:  d.String(),
+		Enabled:   d > 0,
+		Running:   p.running,
+		LastError: p.lastErr,
+	}
+	if !p.lastRun.IsZero() {
+		last := p.lastRun
+		st.LastRun = &last
+	}
+	return st
+}
+
+// Start runs the reconcile loop until ctx is cancelled.
+func (p *Poller) Start(ctx context.Context) {
+	go func() {
+		ticker := time.NewTicker(checkEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				p.runIfDue(ctx)
+			}
+		}
+	}()
+}
+
+// runIfDue starts a pass when one is enabled and the interval has elapsed.
+func (p *Poller) runIfDue(ctx context.Context) {
+	interval := p.Interval()
+	if interval <= 0 {
+		return
+	}
+	p.statusMu.RLock()
+	last := p.lastRun
+	p.statusMu.RUnlock()
+	if !last.IsZero() && time.Since(last) < interval {
+		return
+	}
+	_ = p.RunOnce(ctx)
+}
+
+// RunOnce performs one reconcile pass over every enabled project. Passes never
+// overlap: if one is already running this is a no-op.
+func (p *Poller) RunOnce(ctx context.Context) error {
+	if !p.runMu.TryLock() {
+		return nil
+	}
+	defer p.runMu.Unlock()
+
+	p.statusMu.Lock()
+	p.running = true
+	p.statusMu.Unlock()
+	defer func() {
+		p.statusMu.Lock()
+		p.running = false
+		p.statusMu.Unlock()
+	}()
+
+	var projects []model.Project
+	if err := p.DB.Where("enabled = ?", true).Find(&projects).Error; err != nil {
+		p.finish(err)
+		return err
+	}
+	var firstErr error
+	for i := range projects {
+		if ctx.Err() != nil {
+			break
+		}
+		if err := p.reconcileProject(ctx, &projects[i]); err != nil {
+			logger.Warn("poll reconcile failed", "repo", projects[i].RepoFullName, "err", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	p.finish(firstErr)
+	return firstErr
+}
+
+func (p *Poller) finish(err error) {
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	p.statusMu.Lock()
+	p.lastRun = time.Now()
+	p.lastErr = msg
+	p.statusMu.Unlock()
+}
+
+// reconcileProject brings one project in line with its open pull requests.
+func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) error {
+	prs, err := p.GitHub.ListOpenPRs(project.RepoFullName)
+	if err != nil {
+		// A fetch failure must never destroy environments: we do not know which
+		// PRs are still open, so the only safe move is to change nothing.
+		return err
+	}
+	open := make(map[int]PullRequest, len(prs))
+	for _, pr := range prs {
+		open[pr.Number] = pr
+	}
+	for _, pr := range prs {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		satisfied := LabelsSatisfied(project.Labels, pr.LabelNames())
+		dep := activeDeployment(p.DB, project.ID, pr.Number)
+		ev := PREvent{Action: "poll", Number: pr.Number, HeadSHA: pr.Head.SHA,
+			HeadRef: pr.Head.Ref, RepoFullName: project.RepoFullName}
+		switch decidePollAction(dep, pr.Head.SHA, satisfied) {
+		case pollDeploy:
+			logger.Info("poll: deploying", "repo", project.RepoFullName, "pr", pr.Number,
+				"sha", shortSHA(pr.Head.SHA))
+			p.Deployer.Apply(ctx, project, ev)
+		case pollDestroy:
+			logger.Info("poll: reclaiming environment of a PR that no longer qualifies",
+				"repo", project.RepoFullName, "pr", pr.Number, "labels", project.Labels)
+			p.Deployer.Destroy(ctx, project, ev)
+		}
+	}
+	// Environments whose PR is no longer open (closed or merged) must go away,
+	// otherwise a missed webhook would leak a VM forever.
+	var active []model.Deployment
+	p.DB.Where("project_id = ? AND destroyed_at IS NULL", project.ID).Find(&active)
+	for _, dep := range active {
+		if _, ok := open[dep.PRNumber]; ok {
+			continue
+		}
+		if isInFlight(dep.Status) {
+			continue
+		}
+		logger.Info("poll: reclaiming environment of a closed PR",
+			"repo", project.RepoFullName, "pr", dep.PRNumber, "status", dep.Status)
+		p.Deployer.Destroy(ctx, project, PREvent{Number: dep.PRNumber, RepoFullName: project.RepoFullName})
+	}
+	return nil
+}
+
+// pollAction is the outcome of one reconcile decision.
+type pollAction int
+
+const (
+	pollSkip pollAction = iota
+	pollDeploy
+	pollDestroy
+)
+
+// decidePollAction is the reconcile rule, kept pure so it is unit testable
+// without a database, GitHub or libvirt:
+//
+//   - no environment yet            -> deploy when the labels qualify
+//   - a pass already in flight      -> never stomp on it
+//   - labels no longer satisfied    -> reclaim the environment
+//   - same commit as the record     -> nothing to do (includes failed, so a
+//     broken PR does not rebuild a VM every interval)
+//   - a different commit            -> rebuild
+func decidePollAction(dep *model.Deployment, headSHA string, satisfied bool) pollAction {
+	if dep == nil {
+		if satisfied {
+			return pollDeploy
+		}
+		return pollSkip
+	}
+	if isInFlight(dep.Status) {
+		return pollSkip
+	}
+	if !satisfied {
+		return pollDestroy
+	}
+	if dep.HeadSHA == headSHA {
+		return pollSkip
+	}
+	return pollDeploy
+}
+
+// isInFlight reports whether a deployment is being mutated right now.
+func isInFlight(status string) bool {
+	switch status {
+	case model.StatusPending, model.StatusProvisioning,
+		model.StatusDeploying, model.StatusDestroying:
+		return true
+	}
+	return false
+}
+
+// activeDeployment returns the live deployment of a PR, if any.
+func activeDeployment(db *gorm.DB, projectID uint, pr int) *model.Deployment {
+	var dep model.Deployment
+	err := db.Where("project_id = ? AND pr_number = ? AND destroyed_at IS NULL", projectID, pr).
+		Order("id desc").First(&dep).Error
+	if err != nil {
+		return nil
+	}
+	return &dep
+}

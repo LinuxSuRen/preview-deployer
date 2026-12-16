@@ -18,11 +18,12 @@ type Handler struct {
 	Cfg      *config.Config
 	Deployer *service.Deployer
 	Events   *service.Events
+	Poller   *service.Poller
 }
 
 // New builds the handler set.
-func New(db *gorm.DB, cfg *config.Config, d *service.Deployer, e *service.Events) *Handler {
-	return &Handler{DB: db, Cfg: cfg, Deployer: d, Events: e}
+func New(db *gorm.DB, cfg *config.Config, d *service.Deployer, e *service.Events, p *service.Poller) *Handler {
+	return &Handler{DB: db, Cfg: cfg, Deployer: d, Events: e, Poller: p}
 }
 
 func fail(c *gin.Context, status int, code, msg string) {

@@ -73,6 +73,53 @@ func (g *GitHub) Comment(repo string, number int, body string) error {
 	return err
 }
 
+// PullRequest is the subset of a GitHub pull request the poller needs.
+type PullRequest struct {
+	Number int `json:"number"`
+	Head   struct {
+		SHA string `json:"sha"`
+		Ref string `json:"ref"`
+	} `json:"head"`
+	Labels []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+}
+
+// LabelNames lists the label names of the pull request.
+func (p PullRequest) LabelNames() []string {
+	names := make([]string, 0, len(p.Labels))
+	for _, label := range p.Labels {
+		names = append(names, label.Name)
+	}
+	return names
+}
+
+// ListOpenPRs returns the open pull requests of a repository. It pages up to
+// 500 PRs, which is far beyond what a preview environment can serve anyway.
+func (g *GitHub) ListOpenPRs(repo string) ([]PullRequest, error) {
+	const (
+		perPage = 100
+		maxPage = 5
+	)
+	out := make([]PullRequest, 0, perPage)
+	for page := 1; page <= maxPage; page++ {
+		path := fmt.Sprintf("/repos/%s/pulls?state=open&per_page=%d&page=%d", repo, perPage, page)
+		raw, err := g.do(http.MethodGet, path, nil, "application/vnd.github+json")
+		if err != nil {
+			return nil, err
+		}
+		var batch []PullRequest
+		if err := json.Unmarshal(raw, &batch); err != nil {
+			return nil, err
+		}
+		out = append(out, batch...)
+		if len(batch) < perPage {
+			break
+		}
+	}
+	return out, nil
+}
+
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s

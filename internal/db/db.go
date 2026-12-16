@@ -28,6 +28,7 @@ func Open(path string) (*gorm.DB, error) {
 	if err := gdb.AutoMigrate(
 		&model.User{}, &model.Target{}, &model.Project{},
 		&model.Deployment{}, &model.Event{}, &model.WebhookEndpoint{},
+		&model.Setting{},
 	); err != nil {
 		return nil, err
 	}
