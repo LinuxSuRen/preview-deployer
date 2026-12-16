@@ -103,8 +103,13 @@ export const api = {
   updateTarget: (id: number, body: unknown) =>
     request(`/targets/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteTarget: (id: number) => request(`/targets/${id}`, { method: 'DELETE' }),
-  listDeployments: (filters: { q?: string; status?: string; source?: string } = {}) => {
-    const params = new URLSearchParams({ page_size: '100' })
+  listDeployments: (
+    filters: { q?: string; status?: string; source?: string; page?: number; pageSize?: number } = {},
+  ) => {
+    const params = new URLSearchParams({
+      page: String(filters.page ?? 1),
+      page_size: String(filters.pageSize ?? 20),
+    })
     if (filters.q) params.set('q', filters.q)
     if (filters.status) params.set('status', filters.status)
     if (filters.source) params.set('source', filters.source)

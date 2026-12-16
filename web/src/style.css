@@ -110,3 +110,11 @@ body {
   border-radius: var(--radius-md);
   padding: var(--space-6);
 }
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
