@@ -39,6 +39,11 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve image name
+        id: image
+        # Docker 拒绝含大写字母的镜像名，而 github.repository 保留了 owner 的大小写
+        # （LinuxSuRen/preview-deployer -> ghcr.io/LinuxSuRen/... 会被 buildx 直接拒绝）。
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -49,5 +54,5 @@ jobs:
             COMMIT=${{ github.sha }}
             DATE=${{ github.event.repository.updated_at }}
           tags: |
-            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
-            ghcr.io/${{ github.repository }}:latest
+            ${{ steps.image.outputs.name }}:${{ github.ref_name }}
+            ${{ steps.image.outputs.name }}:latest
