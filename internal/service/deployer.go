@@ -222,6 +222,15 @@ users:
     ssh_authorized_keys:
       - %s
 ssh_pwauth: false
+write_files:
+  # A base image may carry authorized_keys baked in at build time. Replacing the
+  # file keeps this environment's key the only way in; this runs after the users
+  # module, so it overwrites whatever cloud-init just appended.
+  - path: /home/preview/.ssh/authorized_keys
+    owner: preview:preview
+    permissions: '0600'
+    content: |
+      %s
 bootcmd:
   # A cloned image carries the machine-id of the image it was built from, so
   # every clone presents the same DHCP DUID and they fight over one lease.
@@ -239,7 +248,7 @@ packages:
   - docker-compose-v2
 runcmd:
   - systemctl enable --now docker
-`, vmName, pubKey, aptMirrorBlock(d.Cfg.APTMirror))
+`, vmName, pubKey, pubKey, aptMirrorBlock(d.Cfg.APTMirror))
 	metaData := fmt.Sprintf("instance-id: %s\nlocal-hostname: %s\n", vmName, vmName)
 	return userData, metaData, nil
 }
