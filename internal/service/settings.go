@@ -20,10 +20,19 @@ func GetSetting(db *gorm.DB, key, def string) string {
 	return s.Value
 }
 
-// SetSetting upserts a persisted setting.
+// SetSetting upserts a persisted setting. The update goes through a single
+// column on purpose: GORM skips zero values in struct based updates, so
+// Assign/Updates would silently keep the old value when the operator clears the
+// setting (e.g. turning polling off by emptying the interval).
 func SetSetting(db *gorm.DB, key, value string) error {
-	s := model.Setting{Key: key}
-	return db.Where(model.Setting{Key: key}).Assign(model.Setting{Value: value}).FirstOrCreate(&s).Error
+	res := db.Model(&model.Setting{}).Where("key = ?", key).Update("value", value)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected > 0 {
+		return nil
+	}
+	return db.Create(&model.Setting{Key: key, Value: value}).Error
 }
 
 // pollInterval resolves the effective interval: the UI setting wins over the
