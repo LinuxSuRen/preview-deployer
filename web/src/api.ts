@@ -20,7 +20,7 @@ export function setToken(token: string): void {
   else localStorage.removeItem(TOKEN_KEY)
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function send(path: string, init: RequestInit = {}): Promise<unknown> {
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), TIMEOUT_MS)
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) }
@@ -46,7 +46,30 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const msg = (body as { error?: string } | null)?.error ?? `请求失败（HTTP ${resp.status}）`
     throw new ApiError(msg, (body as { code?: string } | null)?.code ?? 'http_error')
   }
-  return ((body as { data?: T } | null)?.data ?? (body as T)) as T
+  return body
+}
+
+// request unwraps a single ``{data: ...}`` envelope.
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const body = await send(path, init)
+  return (((body as { data?: T } | null)?.data ?? (body as T))) as T
+}
+
+// requestPage keeps the paging envelope. List views read `page.data` for rows
+// and `page.total` for counts, so unwrapping here would set both to undefined
+// (symptom: clicking 新增项目 threw "Cannot read properties of undefined
+// (reading '0')" on `targets[0]`).
+async function requestPage<T>(path: string): Promise<Page<T>> {
+  const body = (await send(path)) as Partial<Page<T>> | null
+  if (!body || !Array.isArray(body.data)) {
+    return { data: [], total: 0, page: 1, page_size: 0 }
+  }
+  return {
+    data: body.data,
+    total: body.total ?? body.data.length,
+    page: body.page ?? 1,
+    page_size: body.page_size ?? body.data.length,
+  }
 }
 
 function safeJSON(text: string): unknown {
@@ -69,21 +92,21 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
     }),
-  listProjects: () => request<Page<Project>>('/projects?page_size=100'),
+  listProjects: () => requestPage<Project>('/projects?page_size=100'),
   createProject: (body: unknown) => request('/projects', { method: 'POST', body: JSON.stringify(body) }),
   updateProject: (id: number, body: unknown) =>
     request(`/projects/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteProject: (id: number) => request(`/projects/${id}`, { method: 'DELETE' }),
   rotateSecret: (id: number) => request(`/projects/${id}/rotate-secret`, { method: 'POST' }),
-  listTargets: () => request<Page<Target>>('/targets?page_size=100'),
+  listTargets: () => requestPage<Target>('/targets?page_size=100'),
   createTarget: (body: unknown) => request('/targets', { method: 'POST', body: JSON.stringify(body) }),
   updateTarget: (id: number, body: unknown) =>
     request(`/targets/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteTarget: (id: number) => request(`/targets/${id}`, { method: 'DELETE' }),
-  listDeployments: () => request<Page<Deployment>>('/deployments?page_size=100'),
+  listDeployments: () => requestPage<Deployment>('/deployments?page_size=100'),
   destroyDeployment: (id: number) => request(`/deployments/${id}/destroy`, { method: 'POST' }),
-  listEvents: () => request<Page<EventItem>>('/events?page_size=100'),
-  listUsers: () => request<Page<User>>('/users?page_size=100'),
+  listEvents: () => requestPage<EventItem>('/events?page_size=100'),
+  listUsers: () => requestPage<User>('/users?page_size=100'),
   createUser: (body: unknown) => request('/users', { method: 'POST', body: JSON.stringify(body) }),
   deleteUser: (id: number) => request(`/users/${id}`, { method: 'DELETE' }),
   listWebhookEndpoints: () => request<WebhookEndpoint[]>('/webhook-endpoints'),
