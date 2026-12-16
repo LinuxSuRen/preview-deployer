@@ -97,7 +97,7 @@ type Deployment struct {
 	VMIP      string `gorm:"size:64" json:"vm_ip"`
 	// SSHKeyPath is the private key generated for this environment alone. It is
 	// deleted together with the VM.
-	SSHKeyPath  string     `gorm:"size:255" json:"ssh_key_path"`
+	SSHKeyPath  string     `gorm:"size:255" json:"-"`
 	ImageRef    string     `gorm:"size:255" json:"image_ref"`
 	Status      string     `gorm:"size:32" json:"status"`
 	HealthURL   string     `gorm:"size:255" json:"health_url"`

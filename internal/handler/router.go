@@ -25,6 +25,9 @@ func NewRouter(h *Handler, cfg *config.Config) *gin.Engine {
 	auth := &middleware.Auth{Secret: cfg.JWTSecret, DB: h.DB}
 	api := r.Group("/api/v1")
 	api.POST("/auth/login", h.Login)
+	// The browser cannot set an Authorization header on a WebSocket handshake,
+	// so the terminal authenticates itself from the token query parameter.
+	api.GET("/deployments/:id/terminal", h.DeploymentTerminal)
 
 	authed := api.Group("", auth.RequireAuth())
 	authed.GET("/auth/me", h.Me)
@@ -34,6 +37,7 @@ func NewRouter(h *Handler, cfg *config.Config) *gin.Engine {
 	authed.GET("/deployments", h.ListDeployments)
 	authed.GET("/deployments/:id", h.GetDeployment)
 	authed.POST("/deployments/:id/destroy", h.DestroyDeployment)
+	authed.GET("/deployments/:id/key", h.DownloadDeploymentKey)
 	authed.GET("/events", h.ListEvents)
 
 	admin := authed.Group("", auth.RequireAdmin())

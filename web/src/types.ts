@@ -44,6 +44,7 @@ export interface Deployment {
   project_id: number
   repo_full_name: string
   pull_url: string
+  has_key: boolean
   pr_number: number
   head_sha: string
   head_ref: string

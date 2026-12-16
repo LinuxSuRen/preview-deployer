@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
@@ -101,6 +102,57 @@ func (c *Client) WriteFile(path, content string) error {
 
 // Close closes the connection.
 func (c *Client) Close() error { return c.client.Close() }
+
+// Shell is an interactive session on the remote host, used by the web terminal.
+type Shell struct {
+	session *ssh.Session
+	stdin   io.WriteCloser
+	stdout  io.Reader
+}
+
+// Shell allocates a PTY and starts an interactive shell.
+func (c *Client) Shell(term string, rows, cols int) (*Shell, error) {
+	session, err := c.client.NewSession()
+	if err != nil {
+		return nil, err
+	}
+	stdin, err := session.StdinPipe()
+	if err != nil {
+		_ = session.Close()
+		return nil, fmt.Errorf("stdin pipe: %w", err)
+	}
+	stdout, err := session.StdoutPipe()
+	if err != nil {
+		_ = session.Close()
+		return nil, fmt.Errorf("stdout pipe: %w", err)
+	}
+	modes := ssh.TerminalModes{
+		ssh.ECHO:          1,
+		ssh.TTY_OP_ISPEED: 14400,
+		ssh.TTY_OP_OSPEED: 14400,
+	}
+	if err := session.RequestPty(term, rows, cols, modes); err != nil {
+		_ = session.Close()
+		return nil, fmt.Errorf("request pty: %w", err)
+	}
+	if err := session.Shell(); err != nil {
+		_ = session.Close()
+		return nil, fmt.Errorf("start shell: %w", err)
+	}
+	return &Shell{session: session, stdin: stdin, stdout: stdout}, nil
+}
+
+// Read returns what the shell printed.
+func (s *Shell) Read(p []byte) (int, error) { return s.stdout.Read(p) }
+
+// Write forwards keystrokes to the shell.
+func (s *Shell) Write(p []byte) (int, error) { return s.stdin.Write(p) }
+
+// Resize tells the remote PTY about a new window size.
+func (s *Shell) Resize(rows, cols int) error { return s.session.WindowChange(rows, cols) }
+
+// Close ends the session.
+func (s *Shell) Close() error { return s.session.Close() }
 
 func configFor(user, keyPath string) (*ssh.ClientConfig, error) {
 	key, err := os.ReadFile(keyPath)

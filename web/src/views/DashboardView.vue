@@ -1,11 +1,21 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api, ApiError } from '@/api'
+import { Terminal } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import '@xterm/xterm/css/xterm.css'
+import { api, ApiError, getToken } from '@/api'
 import type { Deployment } from '@/types'
 
 const rows = ref<Deployment[]>([])
 const loading = ref(false)
+
+const terminalOpen = ref(false)
+const terminalTitle = ref('SSH 终端')
+const terminalEl = ref<HTMLDivElement | null>(null)
+let term: Terminal | null = null
+let fit: FitAddon | null = null
+let socket: WebSocket | null = null
 
 const statusText: Record<string, string> = {
   pending: '等待中',
@@ -47,6 +57,74 @@ async function destroy(row: Deployment): Promise<void> {
   } catch (err) {
     ElMessage.error(err instanceof ApiError ? err.message : '销毁失败')
   }
+}
+
+// downloadKey fetches the environment's private key with the bearer token, then
+// hands it to the browser as a file.
+async function downloadKey(row: Deployment): Promise<void> {
+  try {
+    const resp = await fetch(`/api/v1/deployments/${row.id}/key`, {
+      headers: { Authorization: `Bearer ${getToken()}` },
+    })
+    if (!resp.ok) {
+      const body = (await resp.json().catch(() => null)) as { error?: string } | null
+      throw new ApiError(body?.error ?? `下载失败（HTTP ${resp.status}）`)
+    }
+    const blob = await resp.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${row.vm_name || `pr-${row.pr_number}`}.key`
+    a.click()
+    URL.revokeObjectURL(url)
+    ElMessage.success('私钥已下载，使用方式见文档')
+  } catch (err) {
+    ElMessage.error(err instanceof ApiError ? err.message : '下载私钥失败')
+  }
+}
+
+// openTerminal connects an xterm.js instance to the WebSocket shell, which logs
+// in with the environment's own key.
+async function openTerminal(row: Deployment): Promise<void> {
+  terminalTitle.value = `SSH 终端 · ${row.repo_full_name || ''} #${row.pr_number}`
+  terminalOpen.value = true
+  await nextTick()
+  if (!terminalEl.value) {
+    return
+  }
+  fit = new FitAddon()
+  term = new Terminal({ fontSize: 13, cursorBlink: true, scrollback: 2000 })
+  term.loadAddon(fit)
+  term.open(terminalEl.value)
+  fit.fit()
+
+  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
+  const token = encodeURIComponent(getToken())
+  socket = new WebSocket(
+    `${proto}://${window.location.host}/api/v1/deployments/${row.id}/terminal?token=${token}&cols=${term.cols}&rows=${term.rows}`,
+  )
+  socket.binaryType = 'arraybuffer'
+  socket.onopen = () => fit?.fit()
+  socket.onmessage = (event) => term?.write(new Uint8Array(event.data as ArrayBuffer))
+  socket.onclose = () => term?.writeln('\r\n\x1b[33m[连接已关闭]\x1b[0m')
+  socket.onerror = () => term?.writeln('\r\n\x1b[31m[连接失败]\x1b[0m')
+
+  term.onData((data) => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(data)
+  })
+  term.onResize(({ cols, rows }) => {
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'resize', rows, cols }))
+    }
+  })
+}
+
+function closeTerminal(): void {
+  socket?.close()
+  socket = null
+  term?.dispose()
+  term = null
+  fit = null
 }
 
 onMounted(load)
@@ -93,8 +171,10 @@ onMounted(load)
             <span v-else class="muted">-</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="110" fixed="right">
+        <el-table-column label="操作" width="250" fixed="right">
           <template #default="{ row }">
+            <el-button v-if="row.has_key" size="small" @click="downloadKey(row)">密钥</el-button>
+            <el-button v-if="row.has_key" size="small" type="primary" plain @click="openTerminal(row)">终端</el-button>
             <el-button
               v-if="row.status !== 'destroyed'"
               size="small"
@@ -108,5 +188,18 @@ onMounted(load)
         </el-table-column>
       </el-table>
     </div>
+
+    <el-dialog
+      v-model="terminalOpen"
+      :title="terminalTitle"
+      width="900px"
+      destroy-on-close
+      @closed="closeTerminal"
+    >
+      <div ref="terminalEl" style="height: 460px; background: #000; padding: 6px" />
+      <p class="muted" style="margin: 8px 0 0">
+        已用该环境的独立私钥自动登录（用户 <span class="mono">preview</span>，免密 sudo）。
+      </p>
+    </el-dialog>
   </div>
 </template>

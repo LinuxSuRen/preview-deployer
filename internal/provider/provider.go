@@ -2,7 +2,10 @@
 // implemented today; a Cockpit/other backend can be added behind this interface.
 package provider
 
-import "context"
+import (
+	"context"
+	"io"
+)
 
 // VMSpec describes the VM to create for one pull request.
 type VMSpec struct {
@@ -41,5 +44,15 @@ type SSHConn interface {
 	Run(cmd string) (string, error)
 	RunScript(script string) (string, error)
 	WriteFile(path, content string) error
+	// Shell opens an interactive shell (PTY) on the VM.
+	Shell(term string, rows, cols int) (ShellConn, error)
+	Close() error
+}
+
+// ShellConn is a duplex stream of an interactive shell.
+type ShellConn interface {
+	io.Reader
+	io.Writer
+	Resize(rows, cols int) error
 	Close() error
 }

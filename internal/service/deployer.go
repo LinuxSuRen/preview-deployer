@@ -463,3 +463,43 @@ func shortSHA(sha string) string {
 	}
 	return sha
 }
+
+// shellSession ties an interactive shell to the connection that carries it, so
+// closing the shell also releases the jump connection.
+type shellSession struct {
+	provider.ShellConn
+	conn provider.SSHConn
+}
+
+func (s *shellSession) Close() error {
+	err := s.ShellConn.Close()
+	_ = s.conn.Close()
+	return err
+}
+
+// OpenShell starts an interactive shell inside the VM of a deployment, signing
+// in with that environment's own key. It is the backend of the web terminal.
+func (d *Deployer) OpenShell(ctx context.Context, project *model.Project, dep *model.Deployment,
+	term string, rows, cols int) (provider.ShellConn, error) {
+	if dep.SSHKeyPath == "" {
+		return nil, errors.New("该环境没有可用的私钥")
+	}
+	var target model.Target
+	if err := d.DB.First(&target, project.TargetID).Error; err != nil {
+		return nil, fmt.Errorf("target missing: %w", err)
+	}
+	prov, err := providerFor(target, d.Cfg.SSHKeyPath)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := prov.SSH(ctx, dep.VMName, dep.VMIP, "preview", dep.SSHKeyPath)
+	if err != nil {
+		return nil, fmt.Errorf("ssh to VM: %w", err)
+	}
+	shell, err := conn.Shell(term, rows, cols)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return &shellSession{ShellConn: shell, conn: conn}, nil
+}

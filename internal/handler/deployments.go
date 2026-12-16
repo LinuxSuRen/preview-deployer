@@ -48,6 +48,9 @@ type deploymentItem struct {
 	model.Deployment
 	RepoFullName string `json:"repo_full_name"`
 	PullURL      string `json:"pull_url"`
+	// HasKey tells the UI whether the environment's private key can be
+	// downloaded (or the shell opened).
+	HasKey bool `json:"has_key"`
 }
 
 // deploymentItems decorates deployments with their project's repo and PR link.
@@ -71,6 +74,7 @@ func (h *Handler) deploymentItems(deps []model.Deployment) []deploymentItem {
 	out := make([]deploymentItem, 0, len(deps))
 	for _, d := range deps {
 		item := deploymentItem{Deployment: d}
+		item.HasKey = d.SSHKeyPath != "" && d.Status != model.StatusDestroyed
 		if p, ok := projects[d.ProjectID]; ok {
 			item.RepoFullName = p.RepoFullName
 			item.PullURL = pullRequestURL(p.RepoFullName, d.PRNumber)

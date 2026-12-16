@@ -145,6 +145,9 @@ type jumpConn struct {
 func (j *jumpConn) Run(cmd string) (string, error)          { return j.client.Run(cmd) }
 func (j *jumpConn) RunScript(script string) (string, error) { return j.client.RunScript(script) }
 func (j *jumpConn) WriteFile(path, content string) error    { return j.client.WriteFile(path, content) }
+func (j *jumpConn) Shell(term string, rows, cols int) (ShellConn, error) {
+	return j.client.Shell(term, rows, cols)
+}
 func (j *jumpConn) Close() error {
 	_ = j.client.Close()
 	return j.host.Close()
