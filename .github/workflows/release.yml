@@ -44,7 +44,7 @@ jobs:
         # Docker 拒绝含大写字母的镜像名，而 github.repository 保留了 owner 的大小写
         # （LinuxSuRen/preview-deployer -> ghcr.io/LinuxSuRen/... 会被 buildx 直接拒绝）。
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
