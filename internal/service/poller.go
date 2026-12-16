@@ -180,7 +180,7 @@ func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) e
 		case pollDestroy:
 			logger.Info("poll: reclaiming environment of a PR that no longer qualifies",
 				"repo", project.RepoFullName, "pr", pr.Number, "labels", project.Labels)
-			p.Deployer.Destroy(ctx, project, ev)
+			p.Deployer.Destroy(ctx, project, ev, "PR 不再满足触发标签")
 		}
 	}
 	// Environments whose PR is no longer open (closed or merged) must go away,
@@ -196,7 +196,7 @@ func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) e
 		}
 		logger.Info("poll: reclaiming environment of a closed PR",
 			"repo", project.RepoFullName, "pr", dep.PRNumber, "status", dep.Status)
-		p.Deployer.Destroy(ctx, project, PREvent{Number: dep.PRNumber, RepoFullName: project.RepoFullName})
+		p.Deployer.Destroy(ctx, project, PREvent{Number: dep.PRNumber, RepoFullName: project.RepoFullName}, "PR 已关闭或合并")
 	}
 	return nil
 }

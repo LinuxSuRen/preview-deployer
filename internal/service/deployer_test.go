@@ -76,3 +76,52 @@ func TestCloudInitUsesEnvironmentKeyAndRebuildsIdentity(t *testing.T) {
 		t.Fatalf("meta-data missing instance-id: %q", metaData)
 	}
 }
+
+func TestFailedCommentBodyExplainsReason(t *testing.T) {
+	dep := &model.Deployment{
+		PRNumber: 7, VMName: "demo-pr-7", HeadSHA: "0123456789abcdef",
+		ImageRef: "ghcr.io/acme/app:pr-7-01234567", HealthURL: "http://10.0.0.7:8080/healthz",
+	}
+	body := failedCommentBody(dep, "docker compose up: unauthorized")
+	for _, want := range []string{
+		"预览环境部署失败",
+		"docker compose up: unauthorized",
+		"01234567",
+		"ghcr.io/acme/app:pr-7-01234567",
+		"demo-pr-7",
+		"http://10.0.0.7:8080/healthz",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("failure comment missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestFailedCommentBodyTruncatesLongReason(t *testing.T) {
+	dep := &model.Deployment{PRNumber: 7, HeadSHA: "0123456789abcdef"}
+	body := failedCommentBody(dep, strings.Repeat("x", 5000))
+	if len(body) > 2000 {
+		t.Fatalf("comment should be truncated, got %d bytes", len(body))
+	}
+}
+
+func TestDestroyedCommentBodyCarriesReason(t *testing.T) {
+	dep := &model.Deployment{PRNumber: 7, VMName: "demo-pr-7"}
+	body := destroyedCommentBody(dep, "PR 不再满足触发标签")
+	for _, want := range []string{"已回收", "demo-pr-7", "原因", "PR 不再满足触发标签"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("destroy comment missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestReadyCommentBody(t *testing.T) {
+	dep := &model.Deployment{VMName: "demo-pr-7", HeadSHA: "0123456789abcdef",
+		ImageRef: "ghcr.io/acme/app:pr-7-01234567", HealthURL: "http://10.0.0.7:8080/healthz"}
+	body := readyCommentBody(dep)
+	for _, want := range []string{"已就绪", "demo-pr-7", "http://10.0.0.7:8080/healthz", "01234567"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("ready comment missing %q:\n%s", want, body)
+		}
+	}
+}

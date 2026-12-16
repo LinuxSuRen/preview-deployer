@@ -95,7 +95,7 @@ func (h *Handler) GitHubHook(c *gin.Context) {
 		}
 		go h.Deployer.Apply(backgroundContext(), &project, ev)
 	case "closed":
-		go h.Deployer.Destroy(backgroundContext(), &project, ev)
+		go h.Deployer.Destroy(backgroundContext(), &project, ev, "PR 已关闭或合并")
 	default:
 		c.JSON(http.StatusAccepted, gin.H{"data": gin.H{"ignored": "action not handled"}})
 		return

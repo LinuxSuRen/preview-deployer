@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -24,7 +25,7 @@ func (h *Handler) ListDeployments(c *gin.Context) {
 	q.Count(&total)
 	var items []model.Deployment
 	q.Order("id desc").Offset((page - 1) * size).Limit(size).Find(&items)
-	paged(c, items, total, page, size)
+	paged(c, h.deploymentItems(items), total, page, size)
 }
 
 // GetDeployment returns one environment.
@@ -38,7 +39,53 @@ func (h *Handler) GetDeployment(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "部署不存在")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": dep})
+	c.JSON(http.StatusOK, gin.H{"data": h.deploymentItems([]model.Deployment{dep})[0]})
+}
+
+// deploymentItem carries the deployment plus the pull request it belongs to, so
+// the UI can link straight back to the PR without a second request.
+type deploymentItem struct {
+	model.Deployment
+	RepoFullName string `json:"repo_full_name"`
+	PullURL      string `json:"pull_url"`
+}
+
+// deploymentItems decorates deployments with their project's repo and PR link.
+func (h *Handler) deploymentItems(deps []model.Deployment) []deploymentItem {
+	ids := make([]uint, 0, len(deps))
+	seen := make(map[uint]struct{}, len(deps))
+	for _, d := range deps {
+		if _, ok := seen[d.ProjectID]; !ok {
+			seen[d.ProjectID] = struct{}{}
+			ids = append(ids, d.ProjectID)
+		}
+	}
+	projects := make(map[uint]model.Project, len(ids))
+	if len(ids) > 0 {
+		var list []model.Project
+		h.DB.Where("id IN ?", ids).Find(&list)
+		for _, p := range list {
+			projects[p.ID] = p
+		}
+	}
+	out := make([]deploymentItem, 0, len(deps))
+	for _, d := range deps {
+		item := deploymentItem{Deployment: d}
+		if p, ok := projects[d.ProjectID]; ok {
+			item.RepoFullName = p.RepoFullName
+			item.PullURL = pullRequestURL(p.RepoFullName, d.PRNumber)
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// pullRequestURL builds the browser URL of a pull request.
+func pullRequestURL(repo string, number int) string {
+	if repo == "" || number <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("https://github.com/%s/pull/%d", repo, number)
 }
 
 // DestroyDeployment tears down the environment of one deployment.
@@ -57,7 +104,7 @@ func (h *Handler) DestroyDeployment(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "项目不存在")
 		return
 	}
-	go h.Deployer.Destroy(backgroundContext(), &project, service.PREvent{Number: dep.PRNumber})
+	go h.Deployer.Destroy(backgroundContext(), &project, service.PREvent{Number: dep.PRNumber}, "管理员手动回收")
 	c.JSON(http.StatusAccepted, gin.H{"data": gin.H{"accepted": true}})
 }
 

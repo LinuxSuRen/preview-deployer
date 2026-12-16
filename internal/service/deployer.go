@@ -102,7 +102,7 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	// another PR's VM. It is removed together with the VM.
 	keyPath, pubKey, err := GenerateVMKey(d.Cfg.DataDir, vmName)
 	if err != nil {
-		d.fail(project, dep, nil, fmt.Errorf("generate vm key: %w", err))
+		d.failDeploy(project, dep, nil, fmt.Errorf("generate vm key: %w", err))
 		return
 	}
 	dep.SSHKeyPath = keyPath
@@ -110,7 +110,7 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 
 	userData, metaData, err := d.cloudInit(vmName, pubKey)
 	if err != nil {
-		d.fail(project, dep, nil, fmt.Errorf("build cloud-init: %w", err))
+		d.failDeploy(project, dep, nil, fmt.Errorf("build cloud-init: %w", err))
 		return
 	}
 
@@ -120,7 +120,7 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 		UserData: userData, MetaData: metaData, SSHUser: "preview", SSHKeyPath: keyPath,
 	})
 	if err != nil {
-		d.fail(project, dep, prov, fmt.Errorf("create VM: %w", err))
+		d.failDeploy(project, dep, prov, fmt.Errorf("create VM: %w", err))
 		return
 	}
 	dep.VMIP = vm.IP
@@ -133,11 +133,11 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	d.DB.Save(dep)
 
 	if err := d.deployCompose(deployCtx, prov, project, dep); err != nil {
-		d.fail(project, dep, prov, err)
+		d.failDeploy(project, dep, prov, err)
 		return
 	}
 	if err := d.waitHealthy(deployCtx, prov, project, dep); err != nil {
-		d.fail(project, dep, prov, err)
+		d.failDeploy(project, dep, prov, err)
 		return
 	}
 
@@ -145,11 +145,13 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	d.DB.Save(dep)
 	d.Events.Emit(EventDeployOK, &project.ID, &dep.ID, "预览环境部署成功",
 		map[string]any{"vm": dep.VMName, "ip": dep.VMIP, "image": dep.ImageRef, "health": dep.HealthURL})
-	d.comment(project, dep, true)
+	d.comment(project, dep, readyCommentBody(dep))
 }
 
-// Destroy tears down the preview environment of a closed PR.
-func (d *Deployer) Destroy(ctx context.Context, project *model.Project, ev PREvent) {
+// Destroy tears down the preview environment of a closed PR. reason explains why
+// it is recycled and is echoed in the PR comment, so a reviewer is not left
+// wondering why the environment disappeared.
+func (d *Deployer) Destroy(ctx context.Context, project *model.Project, ev PREvent, reason string) {
 	mu := d.lock(project.ID, ev.Number)
 	mu.Lock()
 	defer mu.Unlock()
@@ -183,7 +185,7 @@ func (d *Deployer) Destroy(ctx context.Context, project *model.Project, ev PREve
 	d.DB.Save(dep)
 	d.Events.Emit(EventVMDestroyed, &project.ID, &dep.ID, "预览虚拟机已销毁", map[string]any{"vm": dep.VMName})
 	d.Events.Emit(EventEnvDestroyed, &project.ID, &dep.ID, "预览环境已回收", nil)
-	d.comment(project, dep, false)
+	d.comment(project, dep, destroyedCommentBody(dep, reason))
 }
 
 func (d *Deployer) activeDeployment(projectID uint, pr int) *model.Deployment {
@@ -367,6 +369,12 @@ func (d *Deployer) waitHealthy(ctx context.Context, prov provider.Provider, proj
 	return fmt.Errorf("健康检查超时：%s", dep.HealthURL)
 }
 
+// failDeploy records a failed deployment and explains it on the pull request.
+func (d *Deployer) failDeploy(project *model.Project, dep *model.Deployment, prov provider.Provider, err error) {
+	d.fail(project, dep, prov, err)
+	d.comment(project, dep, failedCommentBody(dep, dep.Error))
+}
+
 // fail records a failed deployment. When the operator enabled reclaim-on-failure
 // the VM and its key are recycled here, otherwise they stay for debugging.
 func (d *Deployer) fail(project *model.Project, dep *model.Deployment, prov provider.Provider, err error) {
@@ -391,20 +399,53 @@ func (d *Deployer) fail(project *model.Project, dep *model.Deployment, prov prov
 	d.Events.Emit(EventDeployFailed, &project.ID, &dep.ID, "预览环境部署失败", map[string]any{"error": msg})
 }
 
-func (d *Deployer) comment(project *model.Project, dep *model.Deployment, created bool) {
+// comment posts body on the pull request of the deployment.
+func (d *Deployer) comment(project *model.Project, dep *model.Deployment, body string) {
 	if d.GitHub == nil || d.Cfg.GitHubToken == "" {
 		return
-	}
-	var body string
-	if created {
-		body = fmt.Sprintf("✅ **预览环境已就绪**\n\n| 项目 | 值 |\n|---|---|\n| 镜像 | `%s` |\n| 虚拟机 | `%s` |\n| 地址 | %s |\n| 提交 | `%s` |",
-			dep.ImageRef, dep.VMName, dep.HealthURL, shortSHA(dep.HeadSHA))
-	} else {
-		body = fmt.Sprintf("🧹 **预览环境已回收**\n\n虚拟机 `%s` 已销毁。", dep.VMName)
 	}
 	if err := d.GitHub.Comment(project.RepoFullName, dep.PRNumber, body); err != nil {
 		logger.Warn("comment on PR failed", "err", err)
 	}
+}
+
+// readyCommentBody renders the comment posted when an environment is ready.
+func readyCommentBody(dep *model.Deployment) string {
+	return fmt.Sprintf("✅ **预览环境已就绪**\n\n| 项目 | 值 |\n|---|---|\n| 镜像 | `%s` |\n| 虚拟机 | `%s` |\n| 地址 | %s |\n| 提交 | `%s` |",
+		dep.ImageRef, dep.VMName, dep.HealthURL, shortSHA(dep.HeadSHA))
+}
+
+// failedCommentBody renders the comment posted when a deployment fails. The
+// reason is the point of this comment: without it a reviewer only learns that
+// something broke and has to open the control plane to find out what.
+func failedCommentBody(dep *model.Deployment, reason string) string {
+	var b strings.Builder
+	b.WriteString("❌ **预览环境部署失败**\n\n")
+	b.WriteString("| 项目 | 值 |\n|---|---|\n")
+	b.WriteString(fmt.Sprintf("| 提交 | `%s` |\n", shortSHA(dep.HeadSHA)))
+	if dep.ImageRef != "" {
+		b.WriteString(fmt.Sprintf("| 镜像 | `%s` |\n", dep.ImageRef))
+	}
+	if dep.VMName != "" {
+		b.WriteString(fmt.Sprintf("| 虚拟机 | `%s` |\n", dep.VMName))
+	}
+	if dep.HealthURL != "" {
+		b.WriteString(fmt.Sprintf("| 地址 | %s |\n", dep.HealthURL))
+	}
+	b.WriteString("\n**失败原因**\n\n```\n")
+	b.WriteString(truncate(strings.TrimSpace(reason), 1500))
+	b.WriteString("\n```\n")
+	b.WriteString("\n推送新提交到本 PR 会重新尝试部署。")
+	return b.String()
+}
+
+// destroyedCommentBody renders the comment posted when an environment is
+// recycled, including the reason so the disappearance is explained.
+func destroyedCommentBody(dep *model.Deployment, reason string) string {
+	if reason == "" {
+		reason = "环境已回收"
+	}
+	return fmt.Sprintf("🧹 **预览环境已回收**\n\n虚拟机 `%s` 已销毁。\n\n**原因**：%s", dep.VMName, reason)
 }
 
 func providerFor(target model.Target, defaultKey string) (provider.Provider, error) {

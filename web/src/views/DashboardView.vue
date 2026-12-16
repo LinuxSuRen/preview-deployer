@@ -60,8 +60,16 @@ onMounted(load)
     </div>
     <div class="block">
       <el-table :data="rows" v-loading="loading" row-key="id" empty-text="还没有预览环境">
-        <el-table-column prop="pr_number" label="PR" width="90">
-          <template #default="{ row }">#{{ row.pr_number }}</template>
+        <el-table-column prop="pr_number" label="PR" width="110">
+          <template #default="{ row }">
+            <a v-if="row.pull_url" :href="row.pull_url" target="_blank" rel="noreferrer">#{{ row.pr_number }}</a>
+            <span v-else>#{{ row.pr_number }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="repo_full_name" label="仓库" min-width="200">
+          <template #default="{ row }">
+            <span class="mono">{{ row.repo_full_name || '-' }}</span>
+          </template>
         </el-table-column>
         <el-table-column prop="status" label="状态" width="130">
           <template #default="{ row }">

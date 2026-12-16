@@ -42,6 +42,8 @@ export interface Project {
 export interface Deployment {
   id: number
   project_id: number
+  repo_full_name: string
+  pull_url: string
   pr_number: number
   head_sha: string
   head_ref: string
