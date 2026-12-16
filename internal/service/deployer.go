@@ -76,6 +76,9 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	// virt-install does not collide with an existing domain.
 	if dep.VMName != "" {
 		_ = prov.Destroy(ctx, dep.VMName)
+		// The old IP is meaningless once its VM is gone; keeping it only makes
+		// the API report a dead address while the new VM is still booting.
+		dep.VMIP = ""
 	}
 	dep.HeadSHA = ev.HeadSHA
 	dep.HeadRef = ev.HeadRef
@@ -208,14 +211,24 @@ users:
     ssh_authorized_keys:
       - %s
 ssh_pwauth: false
+%s
 packages:
   - docker.io
   - docker-compose-v2
 runcmd:
   - systemctl enable --now docker
-`, vmName, pubKey)
+`, vmName, pubKey, aptMirrorBlock(d.Cfg.APTMirror))
 	metaData := fmt.Sprintf("instance-id: %s\nlocal-hostname: %s\n", vmName, vmName)
 	return userData, metaData, nil
+}
+
+// aptMirrorBlock renders the cloud-init apt override. Empty input keeps the
+// image's own mirror, so this stays a no-op unless explicitly configured.
+func aptMirrorBlock(mirror string) string {
+	if mirror == "" {
+		return ""
+	}
+	return fmt.Sprintf("apt:\n  primary:\n    - arches: [default]\n      uri: %s\n", mirror)
 }
 
 func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, project *model.Project, dep *model.Deployment) error {
@@ -267,8 +280,14 @@ func ensureComposeDir(conn provider.SSHConn) error {
 	return nil
 }
 
+// dockerReadyTimeout bounds how long we wait for the preview VM to finish
+// installing docker. A stock Ubuntu cloud image pulls docker.io + containerd
+// through cloud-init/apt (~80 MB), which measured 5-10 minutes on a cold
+// mirror and routinely blew the previous 3-minute budget.
+const dockerReadyTimeout = 10 * time.Minute
+
 func waitDocker(ctx context.Context, conn provider.SSHConn) (bool, error) {
-	deadline := time.Now().Add(3 * time.Minute)
+	deadline := time.Now().Add(dockerReadyTimeout)
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
