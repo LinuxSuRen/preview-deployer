@@ -111,3 +111,31 @@ func TestFailWithoutProvider(t *testing.T) {
 		t.Fatalf("status = %q, want failed", dep.Status)
 	}
 }
+
+func TestTerminalReady(t *testing.T) {
+	withStatus := func(status, ip string) *model.Deployment {
+		return &model.Deployment{SSHKeyPath: "/data/keys/x.key", VMIP: ip, Status: status}
+	}
+	cases := []struct {
+		name string
+		dep  *model.Deployment
+		want bool
+	}{
+		{"healthy with address", withStatus(model.StatusHealthy, "192.0.2.5"), true},
+		{"failed after the VM came up", withStatus(model.StatusFailed, "192.0.2.5"), true},
+		{"still provisioning", withStatus(model.StatusProvisioning, "192.0.2.5"), false},
+		{"still deploying", withStatus(model.StatusDeploying, "192.0.2.5"), false},
+		{"destroying", withStatus(model.StatusDestroying, "192.0.2.5"), false},
+		{"destroyed", withStatus(model.StatusDestroyed, "192.0.2.5"), false},
+		{"failed before an address existed", withStatus(model.StatusFailed, ""), false},
+		{"no key yet", &model.Deployment{VMIP: "192.0.2.5", Status: model.StatusHealthy}, false},
+		{"nil deployment", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := TerminalReady(tc.dep); got != tc.want {
+				t.Fatalf("TerminalReady() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

@@ -174,7 +174,15 @@ onMounted(load)
         <el-table-column label="操作" width="250" fixed="right">
           <template #default="{ row }">
             <el-button v-if="row.has_key" size="small" @click="downloadKey(row)">密钥</el-button>
-            <el-button v-if="row.has_key" size="small" type="primary" plain @click="openTerminal(row)">终端</el-button>
+            <el-button
+              v-if="row.terminal_ready"
+              size="small"
+              type="primary"
+              plain
+              @click="openTerminal(row)"
+            >
+              终端
+            </el-button>
             <el-button
               v-if="row.status !== 'destroyed'"
               size="small"

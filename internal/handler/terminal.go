@@ -16,6 +16,7 @@ import (
 	"github.com/LinuxSuRen/preview-deployer/internal/logger"
 	"github.com/LinuxSuRen/preview-deployer/internal/middleware"
 	"github.com/LinuxSuRen/preview-deployer/internal/model"
+	"github.com/LinuxSuRen/preview-deployer/internal/service"
 	"github.com/LinuxSuRen/preview-deployer/pkg/auth"
 )
 
@@ -72,6 +73,10 @@ func (h *Handler) DeploymentTerminal(c *gin.Context) {
 	}
 	if dep.SSHKeyPath == "" || dep.Status == model.StatusDestroyed {
 		fail(c, http.StatusConflict, "no_shell", "该环境没有可登录的虚拟机")
+		return
+	}
+	if !service.TerminalReady(&dep) {
+		fail(c, http.StatusConflict, "not_ready", "虚拟机还没就绪（仍在创建或安装），请等部署结束后再打开终端")
 		return
 	}
 	var project model.Project

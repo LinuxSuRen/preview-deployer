@@ -557,3 +557,19 @@ func (d *Deployer) OpenShell(ctx context.Context, project *model.Project, dep *m
 	}
 	return &shellSession{ShellConn: shell, conn: conn}, nil
 }
+
+// TerminalReady reports whether the shell of an environment can be opened:
+// the deployment attempt has finished (healthy, or failed after the VM came up,
+// which is exactly the case where an operator wants to log in and look around)
+// and the VM actually has an address. In-flight deployments are excluded because
+// the VM is still installing, and a failed creation has no address at all.
+func TerminalReady(dep *model.Deployment) bool {
+	if dep == nil || dep.SSHKeyPath == "" || dep.VMIP == "" {
+		return false
+	}
+	switch dep.Status {
+	case model.StatusHealthy, model.StatusFailed:
+		return true
+	}
+	return false
+}
