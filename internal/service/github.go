@@ -84,15 +84,18 @@ type RawFileError struct {
 	Body   string
 }
 
+// Error reports the reason only: callers already know which repo and ref they
+// asked for and add that context themselves, so repeating it here would nest
+// "repo@ref" twice in the final message.
 func (e *RawFileError) Error() string {
-	reason := fmt.Sprintf("HTTP %d", e.Status)
 	switch {
 	case e.Status == http.StatusNotFound && isMissingRefBody(e.Body):
-		reason = "ref 不存在"
+		return "ref 不存在"
 	case e.Status == http.StatusNotFound:
-		reason = "该 ref 上没有这个文件"
+		return "该 ref 上没有这个文件"
+	default:
+		return fmt.Sprintf("HTTP %d", e.Status)
 	}
-	return fmt.Sprintf("%s@%s: %s", e.Repo, e.Ref, reason)
 }
 
 // IsMissingRef reports whether err means the ref itself does not exist. GitHub

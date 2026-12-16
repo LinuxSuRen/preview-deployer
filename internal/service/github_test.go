@@ -16,8 +16,8 @@ func TestRawFileErrorClassification(t *testing.T) {
 	if !strings.Contains(missingRef.Error(), "ref 不存在") {
 		t.Fatalf("message should name the missing ref: %s", missingRef.Error())
 	}
-	if !strings.Contains(missingRef.Error(), "acme/app@deadbeef") {
-		t.Fatalf("message should carry repo@ref context: %s", missingRef.Error())
+	if strings.Contains(missingRef.Error(), "@") {
+		t.Fatalf("the reason must not repeat repo@ref, the caller adds it: %s", missingRef.Error())
 	}
 
 	missingFile := &RawFileError{Repo: "acme/app", Path: "preview/docker-compose.yml",
