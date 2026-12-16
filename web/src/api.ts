@@ -103,7 +103,13 @@ export const api = {
   updateTarget: (id: number, body: unknown) =>
     request(`/targets/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteTarget: (id: number) => request(`/targets/${id}`, { method: 'DELETE' }),
-  listDeployments: () => requestPage<Deployment>('/deployments?page_size=100'),
+  listDeployments: (filters: { q?: string; status?: string; source?: string } = {}) => {
+    const params = new URLSearchParams({ page_size: '100' })
+    if (filters.q) params.set('q', filters.q)
+    if (filters.status) params.set('status', filters.status)
+    if (filters.source) params.set('source', filters.source)
+    return requestPage<Deployment>(`/deployments?${params.toString()}`)
+  },
   destroyDeployment: (id: number) => request(`/deployments/${id}/destroy`, { method: 'POST' }),
   listEvents: () => requestPage<EventItem>('/events?page_size=100'),
   listUsers: () => requestPage<User>('/users?page_size=100'),

@@ -20,6 +20,7 @@ const form = reactive({
   image_repo: '',
   image_tag_template: 'pr-{number}-{sha}',
   labels: '',
+  branches: '',
   preview_port: 8080,
   health_path: '/healthz',
   cpu: 2,
@@ -46,7 +47,7 @@ function openCreate(): void {
   Object.assign(form, {
     name: '', repo_full_name: '', target_id: targets.value[0]?.id ?? 0,
     compose_file: 'docker-compose.yml', image_repo: '',
-    image_tag_template: 'pr-{number}-{sha}', labels: '', preview_port: 8080,
+    image_tag_template: 'pr-{number}-{sha}', labels: '', branches: '', preview_port: 8080,
     health_path: '/healthz', cpu: 2, memory_mb: 4096, disk_gb: 40, enabled: true,
   })
   dialog.value = true
@@ -59,7 +60,7 @@ function openEdit(row: Project): void {
     compose_file: row.compose_file, image_repo: row.image_repo,
     image_tag_template: row.image_tag_template, preview_port: row.preview_port,
     health_path: row.health_path, cpu: row.cpu, memory_mb: row.memory_mb,
-    labels: row.labels ?? '', disk_gb: row.disk_gb, enabled: row.enabled,
+    labels: row.labels ?? '', branches: row.branches ?? '', disk_gb: row.disk_gb, enabled: row.enabled,
   })
   dialog.value = true
 }
@@ -122,6 +123,12 @@ onMounted(load)
         <el-table-column prop="health_path" label="健康检查" width="140">
           <template #default="{ row }"><span class="mono">{{ row.health_path }}</span></template>
         </el-table-column>
+        <el-table-column label="监控分支" min-width="160">
+          <template #default="{ row }">
+            <span v-if="row.branches" class="mono">{{ row.branches }}</span>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
         <el-table-column label="触发标签" min-width="180">
           <template #default="{ row }">
             <span v-if="row.labels" class="mono">{{ row.labels }}</span>
@@ -157,6 +164,9 @@ onMounted(load)
         <el-form-item label="镜像 Tag"><el-input v-model="form.image_tag_template" placeholder="pr-{number}-{sha}" /></el-form-item>
         <el-form-item label="触发标签">
           <el-input v-model="form.labels" placeholder="留空表示全部 PR；多个用逗号分隔，需同时具备" />
+        </el-form-item>
+        <el-form-item label="监控分支">
+          <el-input v-model="form.branches" placeholder="分支有新提交就重建环境；多个用逗号分隔，留空表示不跟踪分支" />
         </el-form-item>
         <el-form-item label="预览端口"><el-input-number v-model="form.preview_port" :min="1" :max="65535" /></el-form-item>
         <el-form-item label="健康路径"><el-input v-model="form.health_path" /></el-form-item>

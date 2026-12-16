@@ -24,8 +24,36 @@ type PREvent struct {
 	HeadRef string
 	// HeadRepo is set for pull requests from a fork, so the compose file is
 	// read from the repository that actually holds the commit.
-	HeadRepo     string
+	HeadRepo string
+	// Branch is set for branch based environments; Number stays 0 for them.
+	Branch       string
 	RepoFullName string
+}
+
+// RefKey identifies the environment an event targets: "pr:<n>" or
+// "branch:<name>". It is the uniqueness key of active environments.
+func (ev PREvent) RefKey() string {
+	if ev.Branch != "" {
+		return "branch:" + ev.Branch
+	}
+	return fmt.Sprintf("pr:%d", ev.Number)
+}
+
+// Source reports whether the event belongs to a pull request or a branch.
+func (ev PREvent) Source() string {
+	if ev.Branch != "" {
+		return model.SourceBranch
+	}
+	return model.SourcePR
+}
+
+// vmNameFor builds the libvirt domain name of an environment.
+func vmNameFor(project *model.Project, ev PREvent) string {
+	base := SanitizeName(project.RepoFullName)
+	if ev.Branch != "" {
+		return fmt.Sprintf("%s-branch-%s", base, SanitizeName(ev.Branch))
+	}
+	return fmt.Sprintf("%s-pr-%d", base, ev.Number)
 }
 
 // Deployer provisions one VM per pull request and deploys the PR image on it.
@@ -66,14 +94,18 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 		return
 	}
 
-	dep := d.activeDeployment(project.ID, ev.Number)
+	dep := d.activeDeploymentByRef(project.ID, ev.RefKey())
 	if dep != nil && dep.HeadSHA == ev.HeadSHA && dep.Status == model.StatusHealthy {
 		logger.Info("deployment already up to date", "project", project.ID, "pr", ev.Number)
 		return
 	}
 	if dep == nil {
-		dep = &model.Deployment{ProjectID: project.ID, PRNumber: ev.Number}
+		dep = &model.Deployment{ProjectID: project.ID}
 	}
+	dep.PRNumber = ev.Number
+	dep.Source = ev.Source()
+	dep.Branch = ev.Branch
+	dep.RefKey = ev.RefKey()
 	// A synchronize event reuses the PR slot: drop the previous VM first so
 	// virt-install does not collide with an existing domain.
 	if dep.VMName != "" {
@@ -94,7 +126,7 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 		return
 	}
 
-	vmName := fmt.Sprintf("%s-pr-%d", SanitizeName(project.RepoFullName), ev.Number)
+	vmName := vmNameFor(project, ev)
 	dep.VMName = vmName
 	d.DB.Save(dep)
 	d.Events.Emit(EventDeployStarted, &project.ID, &dep.ID, "开始创建预览环境", nil)
@@ -160,7 +192,7 @@ func (d *Deployer) Destroy(ctx context.Context, project *model.Project, ev PREve
 	mu.Lock()
 	defer mu.Unlock()
 
-	dep := d.activeDeployment(project.ID, ev.Number)
+	dep := d.activeDeploymentByRef(project.ID, ev.RefKey())
 	if dep == nil {
 		return
 	}
@@ -192,9 +224,9 @@ func (d *Deployer) Destroy(ctx context.Context, project *model.Project, ev PREve
 	d.comment(project, dep, destroyedCommentBody(dep, reason))
 }
 
-func (d *Deployer) activeDeployment(projectID uint, pr int) *model.Deployment {
+func (d *Deployer) activeDeploymentByRef(projectID uint, refKey string) *model.Deployment {
 	var dep model.Deployment
-	err := d.DB.Where("project_id = ? AND pr_number = ? AND destroyed_at IS NULL", projectID, pr).
+	err := d.DB.Where("project_id = ? AND ref_key = ? AND destroyed_at IS NULL", projectID, refKey).
 		Order("id desc").First(&dep).Error
 	if err != nil {
 		return nil
@@ -211,8 +243,35 @@ func (d *Deployer) imageRef(project *model.Project, ev PREvent) string {
 	if len(sha) > 8 {
 		sha = sha[:8]
 	}
-	tag := strings.NewReplacer("{number}", fmt.Sprintf("%d", ev.Number), "{sha}", sha).Replace(tmpl)
-	return fmt.Sprintf("%s:%s", project.ImageRepo, tag)
+	tag := strings.NewReplacer(
+		"{number}", fmt.Sprintf("%d", ev.Number),
+		"{sha}", sha,
+		"{branch}", sanitizeImageTag(ev.Branch),
+	).Replace(tmpl)
+	return fmt.Sprintf("%s:%s", project.ImageRepo, sanitizeImageTag(tag))
+}
+
+// sanitizeImageTag makes a value usable as a Docker tag: lowercase, only
+// [a-z0-9._-], no leading/trailing separator, at most 128 characters. Branch
+// names contain slashes, so "{branch}" must be cleaned before it reaches a tag.
+func sanitizeImageTag(value string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(value) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-._")
+	for strings.Contains(out, "--") {
+		out = strings.ReplaceAll(out, "--", "-")
+	}
+	if len(out) > 128 {
+		out = strings.Trim(out[:128], "-._")
+	}
+	return out
 }
 
 // cloudInit renders the user-data of one preview VM. pubKey is the public half
@@ -456,6 +515,10 @@ func (d *Deployer) fail(project *model.Project, dep *model.Deployment, prov prov
 // comment posts body on the pull request of the deployment.
 func (d *Deployer) comment(project *model.Project, dep *model.Deployment, body string) {
 	if d.GitHub == nil || d.Cfg.GitHubToken == "" {
+		return
+	}
+	// Branch environments have no pull request to comment on.
+	if dep.PRNumber <= 0 {
 		return
 	}
 	if err := d.GitHub.Comment(project.RepoFullName, dep.PRNumber, body); err != nil {

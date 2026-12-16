@@ -19,6 +19,7 @@ type projectRequest struct {
 	ImageRepo        string `json:"image_repo" binding:"required"`
 	ImageTagTemplate string `json:"image_tag_template"`
 	Labels           string `json:"labels"`
+	Branches         string `json:"branches"`
 	PreviewPort      int    `json:"preview_port"`
 	HealthPath       string `json:"health_path"`
 	CPU              int    `json:"cpu"`
@@ -61,6 +62,7 @@ func (h *Handler) CreateProject(c *gin.Context) {
 		ImageRepo:        req.ImageRepo,
 		ImageTagTemplate: defaultStr(req.ImageTagTemplate, "pr-{number}-{sha}"),
 		Labels:           req.Labels,
+		Branches:         req.Branches,
 		PreviewPort:      defaultInt(req.PreviewPort, 8080),
 		HealthPath:       defaultStr(req.HealthPath, "/healthz"),
 		CPU:              defaultInt(req.CPU, 2),
@@ -106,6 +108,7 @@ func (h *Handler) UpdateProject(c *gin.Context) {
 	}
 	// Assigned unconditionally so clearing the filter from the UI works.
 	project.Labels = req.Labels
+	project.Branches = req.Branches
 	if req.PreviewPort > 0 {
 		project.PreviewPort = req.PreviewPort
 	}

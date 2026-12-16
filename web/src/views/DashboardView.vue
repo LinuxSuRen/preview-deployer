@@ -9,6 +9,9 @@ import type { Deployment } from '@/types'
 
 const rows = ref<Deployment[]>([])
 const loading = ref(false)
+const filterQ = ref('')
+const filterStatus = ref('')
+const filterSource = ref('')
 
 const terminalOpen = ref(false)
 const terminalTitle = ref('SSH 终端')
@@ -36,7 +39,13 @@ const statusType: Record<string, string> = {
 async function load(): Promise<void> {
   loading.value = true
   try {
-    rows.value = (await api.listDeployments()).data
+    rows.value = (
+      await api.listDeployments({
+        q: filterQ.value.trim() || undefined,
+        status: filterStatus.value || undefined,
+        source: filterSource.value || undefined,
+      })
+    ).data
   } catch (err) {
     ElMessage.error(err instanceof ApiError ? err.message : '加载部署失败')
   } finally {
@@ -134,14 +143,42 @@ onMounted(load)
   <div class="page">
     <h2 class="page__title">预览环境</h2>
     <div class="toolbar">
-      <el-button :loading="loading" @click="load">刷新</el-button>
+      <el-input
+        v-model="filterQ"
+        placeholder="搜索分支 / PR 号 / 镜像 / 提交"
+        clearable
+        style="width: 260px"
+        @keyup.enter="load"
+        @clear="load"
+      />
+      <el-select v-model="filterStatus" placeholder="全部状态" clearable style="width: 140px" @change="load">
+        <el-option label="运行中" value="healthy" />
+        <el-option label="失败" value="failed" />
+        <el-option label="创建虚拟机" value="provisioning" />
+        <el-option label="部署中" value="deploying" />
+        <el-option label="已销毁" value="destroyed" />
+      </el-select>
+      <el-select v-model="filterSource" placeholder="全部来源" clearable style="width: 120px" @change="load">
+        <el-option label="PR" value="pr" />
+        <el-option label="分支" value="branch" />
+      </el-select>
+      <el-button :loading="loading" @click="load">查询</el-button>
     </div>
     <div class="block">
       <el-table :data="rows" v-loading="loading" row-key="id" empty-text="还没有预览环境">
-        <el-table-column prop="pr_number" label="PR" width="110">
+        <el-table-column label="来源" width="180">
           <template #default="{ row }">
-            <a v-if="row.pull_url" :href="row.pull_url" target="_blank" rel="noreferrer">#{{ row.pr_number }}</a>
-            <span v-else>#{{ row.pr_number }}</span>
+            <template v-if="row.source === 'branch'">
+              <el-tag size="small" type="warning">分支</el-tag>
+              <span class="mono" style="margin-left: 6px">{{ row.branch }}</span>
+            </template>
+            <template v-else>
+              <el-tag size="small">PR</el-tag>
+              <a v-if="row.pull_url" :href="row.pull_url" target="_blank" rel="noreferrer" style="margin-left: 6px">
+                #{{ row.pr_number }}
+              </a>
+              <span v-else style="margin-left: 6px">#{{ row.pr_number }}</span>
+            </template>
           </template>
         </el-table-column>
         <el-table-column prop="repo_full_name" label="仓库" min-width="200">

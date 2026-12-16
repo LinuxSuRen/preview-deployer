@@ -37,3 +37,28 @@ func splitLabels(value string) []string {
 	}
 	return out
 }
+
+// SplitList splits a comma separated configuration value, dropping blanks.
+func SplitList(value string) []string {
+	out := make([]string, 0, 4)
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// BranchConfigured reports whether a branch is one of the watched branches of a
+// project. Comparison is case sensitive, like git refs.
+func BranchConfigured(configuredBranches, branch string) bool {
+	if branch == "" {
+		return false
+	}
+	for _, item := range SplitList(configuredBranches) {
+		if item == branch {
+			return true
+		}
+	}
+	return false
+}

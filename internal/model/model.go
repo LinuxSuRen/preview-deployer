@@ -20,6 +20,12 @@ const (
 	StatusDestroyed    = "destroyed"
 )
 
+// Environment sources.
+const (
+	SourcePR     = "pr"
+	SourceBranch = "branch"
+)
+
 // Deploy modes.
 const (
 	DeployModeCompose = "compose"
@@ -75,6 +81,9 @@ type Project struct {
 	// must carry every one of them before an environment is created, so a repo
 	// can keep most PRs from consuming a VM. Empty means "no filtering".
 	Labels string `gorm:"size:255" json:"labels"`
+	// Branches is a comma separated list of branches that also get a preview
+	// environment, rebuilt on every push. Pull requests are handled separately.
+	Branches string `gorm:"size:512" json:"branches"`
 	// PreviewPort is the host port the compose stack exposes.
 	PreviewPort int       `gorm:"default:8080" json:"preview_port"`
 	HealthPath  string    `gorm:"size:255;default:/healthz" json:"health_path"`
@@ -88,11 +97,19 @@ type Project struct {
 
 // Deployment is one preview environment bound to a pull request.
 type Deployment struct {
-	ID        uint   `gorm:"primaryKey" json:"id"`
-	ProjectID uint   `gorm:"index:idx_active,unique,where:destroyed_at IS NULL" json:"project_id"`
-	PRNumber  int    `gorm:"index:idx_active,unique,where:destroyed_at IS NULL" json:"pr_number"`
-	HeadSHA   string `gorm:"size:64" json:"head_sha"`
-	HeadRef   string `gorm:"size:255" json:"head_ref"`
+	ID        uint `gorm:"primaryKey" json:"id"`
+	ProjectID uint `json:"project_id"`
+	PRNumber  int  `json:"pr_number"`
+	// Source is "pr" for pull requests or "branch" for fixed branches.
+	Source string `gorm:"size:16;default:pr" json:"source"`
+	// Branch is the branch name of a branch environment; empty for PRs.
+	Branch string `gorm:"size:255" json:"branch"`
+	// RefKey identifies the environment inside one project: "pr:<n>" or
+	// "branch:<name>". Active environments are unique on (project_id, ref_key),
+	// which is what lets PRs and branches share one table.
+	RefKey  string `gorm:"size:191" json:"ref_key"`
+	HeadSHA string `gorm:"size:64" json:"head_sha"`
+	HeadRef string `gorm:"size:255" json:"head_ref"`
 	// HeadRepo is the fork the PR comes from; empty means the project repo.
 	HeadRepo string `gorm:"size:255" json:"head_repo"`
 	VMName   string `gorm:"size:128" json:"vm_name"`

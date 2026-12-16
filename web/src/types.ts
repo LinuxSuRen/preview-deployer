@@ -31,6 +31,7 @@ export interface Project {
   image_repo: string
   image_tag_template: string
   labels: string
+  branches: string
   preview_port: number
   health_path: string
   cpu: number
@@ -47,6 +48,9 @@ export interface Deployment {
   has_key: boolean
   terminal_ready: boolean
   pr_number: number
+  source: string
+  branch: string
+  ref_key: string
   head_sha: string
   head_ref: string
   vm_name: string

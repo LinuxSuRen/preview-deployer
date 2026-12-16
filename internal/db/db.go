@@ -32,5 +32,26 @@ func Open(path string) (*gorm.DB, error) {
 	); err != nil {
 		return nil, err
 	}
+	if err := migrateDeploymentRefs(gdb); err != nil {
+		return nil, err
+	}
 	return gdb, nil
+}
+
+// migrateDeploymentRefs makes existing PR environments addressable by RefKey and
+// replaces the old (project_id, pr_number) unique index: branch environments all
+// share pr_number 0, so the old index would reject the second one.
+func migrateDeploymentRefs(gdb *gorm.DB) error {
+	steps := []string{
+		`UPDATE deployments SET source = 'pr' WHERE source IS NULL OR source = ''`,
+		`UPDATE deployments SET ref_key = 'pr:' || pr_number WHERE ref_key IS NULL OR ref_key = ''`,
+		`DROP INDEX IF EXISTS idx_active`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_active_ref ON deployments(project_id, ref_key) WHERE destroyed_at IS NULL`,
+	}
+	for _, step := range steps {
+		if err := gdb.Exec(step).Error; err != nil {
+			return fmt.Errorf("migrate deployments: %w", err)
+		}
+	}
+	return nil
 }

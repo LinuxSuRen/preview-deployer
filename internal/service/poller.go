@@ -153,7 +153,8 @@ func (p *Poller) finish(err error) {
 	p.statusMu.Unlock()
 }
 
-// reconcileProject brings one project in line with its open pull requests.
+// reconcileProject brings one project in line with its open pull requests and
+// its watched branches.
 func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) error {
 	prs, err := p.GitHub.ListOpenPRs(project.RepoFullName)
 	if err != nil {
@@ -170,10 +171,10 @@ func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) e
 			return ctx.Err()
 		}
 		satisfied := LabelsSatisfied(project.Labels, pr.LabelNames())
-		dep := activeDeployment(p.DB, project.ID, pr.Number)
 		ev := PREvent{Action: "poll", Number: pr.Number, HeadSHA: pr.Head.SHA,
 			HeadRef: pr.Head.Ref, HeadRepo: forkRepo(project.RepoFullName, pr.Head.Repo.FullName),
 			RepoFullName: project.RepoFullName}
+		dep := activeDeploymentByRef(p.DB, project.ID, ev.RefKey())
 		switch decidePollAction(dep, pr.Head.SHA, satisfied) {
 		case pollDeploy:
 			logger.Info("poll: deploying", "repo", project.RepoFullName, "pr", pr.Number,
@@ -185,15 +186,56 @@ func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) e
 			p.Deployer.Destroy(ctx, project, ev, "PR 不再满足触发标签")
 		}
 	}
-	// Environments whose PR is no longer open (closed or merged) must go away,
-	// otherwise a missed webhook would leak a VM forever.
+
+	// Watched branches behave like a PR with a single, moving head.
+	for _, branch := range SplitList(project.Branches) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		ev := PREvent{Action: "poll", Branch: branch, HeadRef: branch, RepoFullName: project.RepoFullName}
+		sha, err := p.GitHub.BranchHeadSHA(project.RepoFullName, branch)
+		if err != nil {
+			if !IsNotFound(err) {
+				logger.Warn("poll branch failed", "repo", project.RepoFullName, "branch", branch, "err", err)
+				continue
+			}
+			if dep := activeDeploymentByRef(p.DB, project.ID, ev.RefKey()); dep != nil && !isInFlight(dep.Status) {
+				logger.Info("poll: reclaiming environment of a deleted branch",
+					"repo", project.RepoFullName, "branch", branch)
+				p.Deployer.Destroy(ctx, project, ev, "分支已删除")
+			}
+			continue
+		}
+		ev.HeadSHA = sha
+		dep := activeDeploymentByRef(p.DB, project.ID, ev.RefKey())
+		if decidePollAction(dep, sha, true) == pollDeploy {
+			logger.Info("poll: deploying branch", "repo", project.RepoFullName,
+				"branch", branch, "sha", shortSHA(sha))
+			p.Deployer.Apply(ctx, project, ev)
+		}
+	}
+
+	// Environments whose source disappeared must go away, otherwise a missed
+	// event (or a removed configuration) would leak a VM forever.
 	var active []model.Deployment
 	p.DB.Where("project_id = ? AND destroyed_at IS NULL", project.ID).Find(&active)
 	for _, dep := range active {
-		if _, ok := open[dep.PRNumber]; ok {
+		if isInFlight(dep.Status) {
 			continue
 		}
-		if isInFlight(dep.Status) {
+		if dep.Source == model.SourceBranch {
+			// Deleted branches are handled above; here we only drop branches that
+			// the project no longer watches.
+			if BranchConfigured(project.Branches, dep.Branch) {
+				continue
+			}
+			logger.Info("poll: reclaiming environment of a branch removed from the project",
+				"repo", project.RepoFullName, "branch", dep.Branch)
+			p.Deployer.Destroy(ctx, project, PREvent{Branch: dep.Branch, HeadRef: dep.Branch,
+				RepoFullName: project.RepoFullName}, "分支已从项目中移除")
+			continue
+		}
+		if _, ok := open[dep.PRNumber]; ok {
 			continue
 		}
 		logger.Info("poll: reclaiming environment of a closed PR",
@@ -258,10 +300,10 @@ func isInFlight(status string) bool {
 	return false
 }
 
-// activeDeployment returns the live deployment of a PR, if any.
-func activeDeployment(db *gorm.DB, projectID uint, pr int) *model.Deployment {
+// activeDeploymentByRef returns the live environment of one ref (PR or branch).
+func activeDeploymentByRef(db *gorm.DB, projectID uint, refKey string) *model.Deployment {
 	var dep model.Deployment
-	err := db.Where("project_id = ? AND pr_number = ? AND destroyed_at IS NULL", projectID, pr).
+	err := db.Where("project_id = ? AND ref_key = ? AND destroyed_at IS NULL", projectID, refKey).
 		Order("id desc").First(&dep).Error
 	if err != nil {
 		return nil

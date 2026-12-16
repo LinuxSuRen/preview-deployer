@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -20,6 +21,16 @@ func (h *Handler) ListDeployments(c *gin.Context) {
 	}
 	if status := c.Query("status"); status != "" {
 		q = q.Where("status = ?", status)
+	}
+	if source := c.Query("source"); source != "" {
+		q = q.Where("source = ?", source)
+	}
+	// q matches what an operator sees in the list: branch, VM name, image, the
+	// PR number or the commit.
+	if keyword := strings.TrimSpace(c.Query("q")); keyword != "" {
+		like := "%" + keyword + "%"
+		q = q.Where(`branch LIKE ? OR vm_name LIKE ? OR image_ref LIKE ? OR head_sha LIKE ?
+			OR CAST(pr_number AS TEXT) LIKE ?`, like, like, like, like, like)
 	}
 	var total int64
 	q.Count(&total)

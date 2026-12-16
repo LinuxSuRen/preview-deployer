@@ -190,3 +190,31 @@ func truncate(s string, n int) string {
 	}
 	return s[:n] + "..."
 }
+
+// BranchHeadSHA returns the head commit of a branch. A missing branch surfaces
+// as a 404 so the poller can recycle its environment.
+func (g *GitHub) BranchHeadSHA(repo, branch string) (string, error) {
+	path := fmt.Sprintf("/repos/%s/branches/%s", repo, branch)
+	raw, err := g.do(http.MethodGet, path, nil, "application/vnd.github+json")
+	if err != nil {
+		return "", err
+	}
+	var payload struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return "", err
+	}
+	if payload.Commit.SHA == "" {
+		return "", fmt.Errorf("branch %s has no commit", branch)
+	}
+	return payload.Commit.SHA, nil
+}
+
+// IsNotFound reports whether err is a 404 from the GitHub API.
+func IsNotFound(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound
+}
