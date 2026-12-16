@@ -25,6 +25,7 @@
 | 虚拟机提供方 | `libvirt` 实现，位于 `provider.Provider` 接口之后，可扩展到其他系统 |
 | 自动就绪 | 新增项目即开始监听，Webhook 地址与密钥在界面上一键复制 |
 | 镜像约定 | 消费目标仓库 CI 推送的 PR 镜像，tag 模板默认 `pr-{number}-{sha}` |
+| 标签门禁 | 项目可配置必需标签（多个用逗号分隔），PR 未同时具备则跳过，避免 VM 被大量 PR 占满 |
 | 健康检查 | 按项目配置的端口与路径在虚拟机内探测，通过后才标记就绪 |
 | PR 留言 | 部署成功、环境回收都会自动评论 |
 | 出站事件 | `vm.created`、`vm.destroyed`、`deploy.*`、`environment.destroyed` |

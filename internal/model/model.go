@@ -71,6 +71,10 @@ type Project struct {
 	ImageRepo string `gorm:"size:255" json:"image_repo"`
 	// ImageTagTemplate produces the PR image tag. Supports {number} and {sha}.
 	ImageTagTemplate string `gorm:"size:128;default:pr-{number}-{sha}" json:"image_tag_template"`
+	// Labels is a comma separated list of pull request labels. When set, a PR
+	// must carry every one of them before an environment is created, so a repo
+	// can keep most PRs from consuming a VM. Empty means "no filtering".
+	Labels string `gorm:"size:255" json:"labels"`
 	// PreviewPort is the host port the compose stack exposes.
 	PreviewPort int       `gorm:"default:8080" json:"preview_port"`
 	HealthPath  string    `gorm:"size:255;default:/healthz" json:"health_path"`

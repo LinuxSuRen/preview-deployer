@@ -18,6 +18,7 @@ type projectRequest struct {
 	ComposeFile      string `json:"compose_file"`
 	ImageRepo        string `json:"image_repo" binding:"required"`
 	ImageTagTemplate string `json:"image_tag_template"`
+	Labels           string `json:"labels"`
 	PreviewPort      int    `json:"preview_port"`
 	HealthPath       string `json:"health_path"`
 	CPU              int    `json:"cpu"`
@@ -59,6 +60,7 @@ func (h *Handler) CreateProject(c *gin.Context) {
 		ComposeFile:      defaultStr(req.ComposeFile, "docker-compose.yml"),
 		ImageRepo:        req.ImageRepo,
 		ImageTagTemplate: defaultStr(req.ImageTagTemplate, "pr-{number}-{sha}"),
+		Labels:           req.Labels,
 		PreviewPort:      defaultInt(req.PreviewPort, 8080),
 		HealthPath:       defaultStr(req.HealthPath, "/healthz"),
 		CPU:              defaultInt(req.CPU, 2),
@@ -102,6 +104,8 @@ func (h *Handler) UpdateProject(c *gin.Context) {
 	if req.ImageTagTemplate != "" {
 		project.ImageTagTemplate = req.ImageTagTemplate
 	}
+	// Assigned unconditionally so clearing the filter from the UI works.
+	project.Labels = req.Labels
 	if req.PreviewPort > 0 {
 		project.PreviewPort = req.PreviewPort
 	}

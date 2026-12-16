@@ -30,6 +30,7 @@ export interface Project {
   compose_file: string
   image_repo: string
   image_tag_template: string
+  labels: string
   preview_port: number
   health_path: string
   cpu: number

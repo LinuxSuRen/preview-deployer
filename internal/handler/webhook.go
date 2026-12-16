@@ -27,7 +27,19 @@ type pullRequestPayload struct {
 			SHA string `json:"sha"`
 			Ref string `json:"ref"`
 		} `json:"head"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
 	} `json:"pull_request"`
+}
+
+// labelNames lists the label names carried by the pull request payload.
+func (p pullRequestPayload) labelNames() []string {
+	names := make([]string, 0, len(p.PullRequest.Labels))
+	for _, label := range p.PullRequest.Labels {
+		names = append(names, label.Name)
+	}
+	return names
 }
 
 // GitHubHook receives pull_request events. The project is resolved by repo full
@@ -72,6 +84,15 @@ func (h *Handler) GitHubHook(c *gin.Context) {
 	}
 	switch payload.Action {
 	case "opened", "reopened", "synchronize":
+		// Label filtering is the throttle that keeps a busy repo from consuming
+		// one VM per PR. Closed events are never filtered: they must always be
+		// able to recycle an environment that already exists.
+		if !service.LabelsSatisfied(project.Labels, payload.labelNames()) {
+			logger.Info("pull request skipped: required labels missing",
+				"repo", project.RepoFullName, "pr", payload.Number, "required", project.Labels)
+			c.JSON(http.StatusAccepted, gin.H{"data": gin.H{"ignored": "required labels missing"}})
+			return
+		}
 		go h.Deployer.Apply(backgroundContext(), &project, ev)
 	case "closed":
 		go h.Deployer.Destroy(backgroundContext(), &project, ev)
