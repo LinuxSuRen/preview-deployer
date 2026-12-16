@@ -116,7 +116,10 @@ export const api = {
     return requestPage<Deployment>(`/deployments?${params.toString()}`)
   },
   destroyDeployment: (id: number) => request(`/deployments/${id}/destroy`, { method: 'POST' }),
-  listEvents: () => requestPage<EventItem>('/events?page_size=100'),
+  listEvents: (params: { page?: number; pageSize?: number } = {}) =>
+    requestPage<EventItem>(
+      `/events?page=${params.page ?? 1}&page_size=${params.pageSize ?? 20}`,
+    ),
   listUsers: () => requestPage<User>('/users?page_size=100'),
   createUser: (body: unknown) => request('/users', { method: 'POST', body: JSON.stringify(body) }),
   deleteUser: (id: number) => request(`/users/${id}`, { method: 'DELETE' }),
