@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -31,21 +32,30 @@ type Config struct {
 	// mirror can be slow enough (measured ~70 KB/s vs ~2.7 MB/s) that the
 	// install never finishes inside DEPLOY_TIMEOUT.
 	APTMirror string
+	// AgentServerURL is the control plane address the in-VM agent polls. It must
+	// be reachable from the preview VM network.
+	AgentServerURL string
+	// PollInterval is the default reconcile interval used when the operator has
+	// not set one in the UI. Zero disables polling: without a reachable webhook
+	// a LAN deployment would otherwise never notice a new pull request.
+	PollInterval time.Duration
 }
 
 // Load builds the configuration, creating the data directory when missing.
 func Load() (*Config, error) {
 	c := &Config{
-		HTTPAddr:      env("HTTP_ADDR", ":8020"),
-		DataDir:       env("DATA_DIR", "data"),
-		GitHubToken:   os.Getenv("GITHUB_TOKEN"),
-		GitHubAPIBase: env("GITHUB_API_BASE", "https://api.github.com"),
-		AdminUsername: env("ADMIN_USERNAME", "admin"),
-		SSHKeyPath:    os.Getenv("VM_SSH_KEY_PATH"),
-		JWTExpire:     envDuration("JWT_EXPIRE", 12*time.Hour),
-		DeployTimeout: envDuration("DEPLOY_TIMEOUT", 20*time.Minute),
-		HealthTimeout: envDuration("HEALTH_TIMEOUT", 5*time.Minute),
-		APTMirror:     os.Getenv("APT_MIRROR"),
+		HTTPAddr:       env("HTTP_ADDR", ":8020"),
+		DataDir:        env("DATA_DIR", "data"),
+		GitHubToken:    os.Getenv("GITHUB_TOKEN"),
+		GitHubAPIBase:  env("GITHUB_API_BASE", "https://api.github.com"),
+		AdminUsername:  env("ADMIN_USERNAME", "admin"),
+		SSHKeyPath:     os.Getenv("VM_SSH_KEY_PATH"),
+		JWTExpire:      envDuration("JWT_EXPIRE", 12*time.Hour),
+		DeployTimeout:  envDuration("DEPLOY_TIMEOUT", 20*time.Minute),
+		HealthTimeout:  envDuration("HEALTH_TIMEOUT", 5*time.Minute),
+		APTMirror:      os.Getenv("APT_MIRROR"),
+		AgentServerURL: strings.TrimRight(os.Getenv("AGENT_SERVER_URL"), "/"),
+		PollInterval:   envDuration("POLL_INTERVAL", 0),
 	}
 	if err := os.MkdirAll(c.DataDir, 0o750); err != nil {
 		return nil, err

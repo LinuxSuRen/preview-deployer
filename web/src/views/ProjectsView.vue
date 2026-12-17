@@ -1,38 +1,23 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, ApiError } from '@/api'
 import { isAdmin } from '@/permission'
-import type { Project, Target } from '@/types'
+import ProjectFormView from '@/views/ProjectFormView.vue'
+import type { Project } from '@/types'
 
 const rows = ref<Project[]>([])
-const targets = ref<Target[]>([])
 const loading = ref(false)
-const dialog = ref(false)
-const editingID = ref<number | null>(null)
+// The form is a page of its own: either creating a new project or editing one.
+const creating = ref(false)
+const editing = ref<Project | null>(null)
 const webhookURL = `${window.location.origin}/hooks/github`
-
-const form = reactive({
-  name: '',
-  repo_full_name: '',
-  target_id: 0,
-  compose_file: 'docker-compose.yml',
-  image_repo: '',
-  image_tag_template: 'pr-{number}-{sha}',
-  preview_port: 8080,
-  health_path: '/healthz',
-  cpu: 2,
-  memory_mb: 4096,
-  disk_gb: 40,
-  enabled: true,
-})
 
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const [projects, targetPage] = await Promise.all([api.listProjects(), api.listTargets()])
+    const projects = await api.listProjects()
     rows.value = projects.data
-    targets.value = targetPage.data
   } catch (err) {
     ElMessage.error(err instanceof ApiError ? err.message : '加载项目失败')
   } finally {
@@ -41,38 +26,23 @@ async function load(): Promise<void> {
 }
 
 function openCreate(): void {
-  editingID.value = null
-  Object.assign(form, {
-    name: '', repo_full_name: '', target_id: targets.value[0]?.id ?? 0,
-    compose_file: 'docker-compose.yml', image_repo: '',
-    image_tag_template: 'pr-{number}-{sha}', preview_port: 8080,
-    health_path: '/healthz', cpu: 2, memory_mb: 4096, disk_gb: 40, enabled: true,
-  })
-  dialog.value = true
+  creating.value = true
+  editing.value = null
 }
 
 function openEdit(row: Project): void {
-  editingID.value = row.id
-  Object.assign(form, {
-    name: row.name, repo_full_name: row.repo_full_name, target_id: row.target_id,
-    compose_file: row.compose_file, image_repo: row.image_repo,
-    image_tag_template: row.image_tag_template, preview_port: row.preview_port,
-    health_path: row.health_path, cpu: row.cpu, memory_mb: row.memory_mb,
-    disk_gb: row.disk_gb, enabled: row.enabled,
-  })
-  dialog.value = true
+  creating.value = false
+  editing.value = row
 }
 
-async function save(): Promise<void> {
-  try {
-    if (editingID.value) await api.updateProject(editingID.value, form)
-    else await api.createProject(form)
-    ElMessage.success('已保存')
-    dialog.value = false
-    await load()
-  } catch (err) {
-    ElMessage.error(err instanceof ApiError ? err.message : '保存失败')
-  }
+function backToList(): void {
+  creating.value = false
+  editing.value = null
+}
+
+async function onSaved(): Promise<void> {
+  backToList()
+  await load()
 }
 
 async function remove(row: Project): Promise<void> {
@@ -103,7 +73,13 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page">
+  <ProjectFormView
+    v-if="creating || editing"
+    :project="editing"
+    @saved="onSaved"
+    @cancel="backToList"
+  />
+  <div v-else class="page">
     <h2 class="page__title">监听的仓库</h2>
     <div class="toolbar">
       <el-button v-if="isAdmin()" type="primary" @click="openCreate">新增项目</el-button>
@@ -112,14 +88,29 @@ onMounted(load)
     <div class="block">
       <el-table :data="rows" v-loading="loading" row-key="id" empty-text="还没有项目">
         <el-table-column prop="repo_full_name" label="仓库" min-width="200" />
-        <el-table-column prop="image_repo" label="镜像仓库" min-width="200">
-          <template #default="{ row }"><span class="mono">{{ row.image_repo }}</span></template>
+        <el-table-column label="镜像认证" min-width="180">
+          <template #default="{ row }">
+            <span v-if="row.registry_configured" class="mono">{{ row.registry_host }}</span>
+            <span v-else class="muted">未配置</span>
+          </template>
         </el-table-column>
         <el-table-column label="规格" width="180">
           <template #default="{ row }">{{ row.cpu }}c / {{ row.memory_mb }}MB / {{ row.disk_gb }}G</template>
         </el-table-column>
         <el-table-column prop="health_path" label="健康检查" width="140">
           <template #default="{ row }"><span class="mono">{{ row.health_path }}</span></template>
+        </el-table-column>
+        <el-table-column label="监控分支" min-width="160">
+          <template #default="{ row }">
+            <span v-if="row.branches" class="mono">{{ row.branches }}</span>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="触发标签" min-width="180">
+          <template #default="{ row }">
+            <span v-if="row.labels" class="mono">{{ row.labels }}</span>
+            <span v-else class="muted">全部 PR</span>
+          </template>
         </el-table-column>
         <el-table-column label="Webhook" min-width="240">
           <template #default="{ row }">
@@ -136,29 +127,5 @@ onMounted(load)
       </el-table>
     </div>
 
-    <el-dialog v-model="dialog" :title="editingID ? '编辑项目' : '新增项目'" width="620px">
-      <el-form label-width="120px">
-        <el-form-item label="项目名称"><el-input v-model="form.name" /></el-form-item>
-        <el-form-item label="仓库"><el-input v-model="form.repo_full_name" placeholder="owner/repo" /></el-form-item>
-        <el-form-item label="目标">
-          <el-select v-model="form.target_id" placeholder="选择 VM 目标">
-            <el-option v-for="t in targets" :key="t.id" :label="t.name" :value="t.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="compose 文件"><el-input v-model="form.compose_file" /></el-form-item>
-        <el-form-item label="镜像仓库"><el-input v-model="form.image_repo" placeholder="ghcr.io/owner/repo" /></el-form-item>
-        <el-form-item label="镜像 Tag"><el-input v-model="form.image_tag_template" placeholder="pr-{number}-{sha}" /></el-form-item>
-        <el-form-item label="预览端口"><el-input-number v-model="form.preview_port" :min="1" :max="65535" /></el-form-item>
-        <el-form-item label="健康路径"><el-input v-model="form.health_path" /></el-form-item>
-        <el-form-item label="CPU"><el-input-number v-model="form.cpu" :min="1" :max="64" /></el-form-item>
-        <el-form-item label="内存 MB"><el-input-number v-model="form.memory_mb" :min="512" :step="512" /></el-form-item>
-        <el-form-item label="磁盘 GB"><el-input-number v-model="form.disk_gb" :min="10" :step="10" /></el-form-item>
-        <el-form-item label="启用"><el-switch v-model="form.enabled" /></el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="dialog = false">取消</el-button>
-        <el-button type="primary" @click="save">保存</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>

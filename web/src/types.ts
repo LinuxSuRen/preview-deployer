@@ -28,9 +28,18 @@ export interface Project {
   target_id: number
   deploy_mode: string
   compose_file: string
-  image_repo: string
   image_tag_template: string
+  image_tag_env: string
+  http_proxy: string
+  no_proxy: string
+  registry_host: string
+  registry_user: string
+  registry_configured: boolean
+  labels: string
+  branches: string
   preview_port: number
+  app_port: number
+  app_path: string
   health_path: string
   cpu: number
   memory_mb: number
@@ -41,7 +50,20 @@ export interface Project {
 export interface Deployment {
   id: number
   project_id: number
+  repo_full_name: string
+  pull_url: string
+  has_key: boolean
+  vm_status: string
+  app_status: string
+  agent_phase: string
+  agent_message: string
+  agent_revision: number
+  agent_applied: number
+  terminal_ready: boolean
   pr_number: number
+  source: string
+  branch: string
+  ref_key: string
   head_sha: string
   head_ref: string
   vm_name: string
@@ -49,6 +71,7 @@ export interface Deployment {
   image_ref: string
   status: string
   health_url: string
+  app_url: string
   error: string
   created_at: string
   destroyed_at: string | null
@@ -75,4 +98,13 @@ export interface WebhookEndpoint {
   url: string
   events: string
   enabled: boolean
+}
+
+export interface PollerStatus {
+  poll_interval: string
+  poll_enabled: boolean
+  poll_running: boolean
+  poll_last_run: string | null
+  poll_last_error: string
+  reclaim_on_failure: boolean
 }

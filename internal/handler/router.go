@@ -25,6 +25,18 @@ func NewRouter(h *Handler, cfg *config.Config) *gin.Engine {
 	auth := &middleware.Auth{Secret: cfg.JWTSecret, DB: h.DB}
 	api := r.Group("/api/v1")
 	api.POST("/auth/login", h.Login)
+	// The browser cannot set an Authorization header on a WebSocket handshake,
+	// so the terminal authenticates itself from the token query parameter.
+	api.GET("/deployments/:id/terminal", h.DeploymentTerminal)
+	// Agents authenticate with the per-environment token issued by the control
+	// plane, not with a user session.
+	api.GET("/agent/binary", h.AgentBinary)
+	// The browser cannot set headers on an EventSource, so the stream
+	// authenticates from the token query parameter like the terminal does.
+	api.GET("/deployments/stream", h.DeploymentStream)
+	api.GET("/agents/:id/desired", h.AgentDesired)
+	api.POST("/agents/:id/status", h.AgentStatus)
+	api.GET("/agents/:id/source", h.AgentSource)
 
 	authed := api.Group("", auth.RequireAuth())
 	authed.GET("/auth/me", h.Me)
@@ -34,6 +46,8 @@ func NewRouter(h *Handler, cfg *config.Config) *gin.Engine {
 	authed.GET("/deployments", h.ListDeployments)
 	authed.GET("/deployments/:id", h.GetDeployment)
 	authed.POST("/deployments/:id/destroy", h.DestroyDeployment)
+	authed.POST("/deployments/:id/redeploy", h.RedeployDeployment)
+	authed.GET("/deployments/:id/key", h.DownloadDeploymentKey)
 	authed.GET("/events", h.ListEvents)
 
 	admin := authed.Group("", auth.RequireAdmin())
@@ -51,6 +65,9 @@ func NewRouter(h *Handler, cfg *config.Config) *gin.Engine {
 	admin.GET("/webhook-endpoints", h.ListWebhookEndpoints)
 	admin.POST("/webhook-endpoints", h.CreateWebhookEndpoint)
 	admin.DELETE("/webhook-endpoints/:id", h.DeleteWebhookEndpoint)
+	admin.GET("/settings", h.GetSettings)
+	admin.PUT("/settings", h.UpdateSettings)
+	admin.POST("/settings/poll-now", h.PollNow)
 
 	// Serve the embedded SPA; unknown API paths must stay JSON.
 	spa := web.Handler()
