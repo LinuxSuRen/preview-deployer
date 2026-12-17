@@ -112,6 +112,12 @@ func (p *Poller) runIfDue(ctx context.Context) {
 // machine. Health is a property of the running service: if it answers 200 now, the
 // deployment is successful even if an earlier attempt timed out.
 func (p *Poller) recheckUnhealthy(ctx context.Context) {
+	// Keep the two status fields consistent for rows written by older versions
+	// (and by any path that updated one without the other).
+	p.DB.Model(&model.Deployment{}).
+		Where("destroyed_at IS NULL AND status = ? AND app_status <> ?", model.StatusHealthy, model.AppStatusHealthy).
+		Updates(map[string]any{"app_status": model.AppStatusHealthy, "vm_status": model.VMStatusRunning})
+
 	var deps []model.Deployment
 	if err := p.DB.Where("destroyed_at IS NULL AND vm_ip <> '' AND status IN ?",
 		[]string{model.StatusDeploying, model.StatusFailed}).

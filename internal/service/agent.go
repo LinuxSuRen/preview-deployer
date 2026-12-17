@@ -295,6 +295,12 @@ func (d *Deployer) markHealthy(project *model.Project, dep *model.Deployment) {
 		applyURLs(project, dep)
 	}
 	dep.Status = model.StatusHealthy
+	// One place decides "this environment works", so the per-application state
+	// must agree with the overall one whichever path got here.
+	dep.AppStatus = model.AppStatusHealthy
+	if dep.VMIP != "" {
+		dep.VMStatus = model.VMStatusRunning
+	}
 	dep.Error = ""
 	d.DB.Save(dep)
 	d.Events.Emit(EventDeployOK, &project.ID, &dep.ID, "预览环境部署成功",
