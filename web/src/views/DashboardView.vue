@@ -10,7 +10,8 @@ import type { Deployment } from '@/types'
 const rows = ref<Deployment[]>([])
 const loading = ref(false)
 const filterQ = ref('')
-const filterVM = ref('')
+// 默认只看跑着机器的环境：回收掉/没起来的历史记录不该占满列表。
+const filterVM = ref('running')
 const filterApp = ref('')
 const filterSource = ref('')
 const live = ref(false)
