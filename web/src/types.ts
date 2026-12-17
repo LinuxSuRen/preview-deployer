@@ -38,6 +38,8 @@ export interface Project {
   labels: string
   branches: string
   preview_port: number
+  app_port: number
+  app_path: string
   health_path: string
   cpu: number
   memory_mb: number
@@ -69,6 +71,7 @@ export interface Deployment {
   image_ref: string
   status: string
   health_url: string
+  app_url: string
   error: string
   created_at: string
   destroyed_at: string | null

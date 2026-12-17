@@ -193,6 +193,10 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 		return
 	}
 	dep.VMIP = vm.IP
+	// A new machine invalidates URLs derived from the previous address; they are
+	// recomputed once the deployment is healthy.
+	dep.HealthURL = ""
+	dep.AppURL = ""
 	dep.VMStatus = model.VMStatusRunning
 	dep.Status = model.StatusDeploying
 	d.DB.Save(dep)
@@ -584,6 +588,37 @@ func (d *Deployer) composeFile(project *model.Project, dep *model.Deployment) ([
 	return alt, fmt.Sprintf("%s@%s", repo, dep.HeadRef), nil
 }
 
+// applyURLs derives the operator facing URLs from the VM address. HealthURL is
+// the probe the deployer uses; AppURL is what a reviewer opens and may sit on a
+// different port (for example a web UI next to an API).
+func applyURLs(project *model.Project, dep *model.Deployment) {
+	if dep.VMIP == "" {
+		return
+	}
+	port := project.PreviewPort
+	if port == 0 {
+		port = 8080
+	}
+	path := project.HealthPath
+	if path == "" {
+		path = "/healthz"
+	}
+	dep.HealthURL = fmt.Sprintf("http://%s:%d%s", dep.VMIP, port, path)
+
+	appPort := project.AppPort
+	if appPort == 0 {
+		appPort = port
+	}
+	appPath := project.AppPath
+	if appPath == "" {
+		appPath = "/"
+	}
+	if !strings.HasPrefix(appPath, "/") {
+		appPath = "/" + appPath
+	}
+	dep.AppURL = fmt.Sprintf("http://%s:%d%s", dep.VMIP, appPort, appPath)
+}
+
 // orDash renders an empty value as a dash for log and error messages.
 func orDash(value string) string {
 	if value == "" {
@@ -627,7 +662,14 @@ func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, pr
 	if !ready {
 		return errors.New("docker 未在预期时间内就绪，请确认云镜像可安装 docker.io")
 	}
-	cmd := proxyEnvPrefix(project) + "cd /opt/preview && docker compose up -d --remove-orphans 2>&1"
+	// Bound the remote command: a hung image pull must fail instead of blocking
+	// the deployment forever.
+	budget := int(d.Cfg.DeployTimeout.Seconds())
+	if budget <= 0 {
+		budget = 1200
+	}
+	cmd := fmt.Sprintf("%scd /opt/preview && timeout %d docker compose up -d --remove-orphans 2>&1",
+		proxyEnvPrefix(project), budget)
 	if out, err := conn.Run(cmd); err != nil {
 		// Pull failures are the common case and compose reports them on stderr;
 		// add a one line status summary so the deployment error is actionable.
@@ -689,7 +731,7 @@ func (d *Deployer) waitHealthy(ctx context.Context, prov provider.Provider, proj
 	if path == "" {
 		path = "/healthz"
 	}
-	dep.HealthURL = fmt.Sprintf("http://%s:%d%s", dep.VMIP, port, path)
+	applyURLs(project, dep)
 	d.DB.Save(dep)
 
 	cmd := fmt.Sprintf("curl -fsS -m 5 'http://127.0.0.1:%d%s' >/dev/null", port, path)
@@ -853,18 +895,20 @@ func (d *Deployer) OpenShell(ctx context.Context, project *model.Project, dep *m
 	return &shellSession{ShellConn: shell, conn: conn}, nil
 }
 
-// TerminalReady reports whether the shell of an environment can be opened:
-// the deployment attempt has finished (healthy, or failed after the VM came up,
-// which is exactly the case where an operator wants to log in and look around)
-// and the VM actually has an address. In-flight deployments are excluded because
-// the VM is still installing, and a failed creation has no address at all.
+// TerminalReady reports whether the shell of an environment can be opened. It
+// follows the machine, not the application: as soon as the VM exists and has an
+// address an operator may want to look inside, especially while a deployment is
+// still running or stuck. Only environments without a machine are excluded.
 func TerminalReady(dep *model.Deployment) bool {
 	if dep == nil || dep.SSHKeyPath == "" || dep.VMIP == "" {
 		return false
 	}
 	switch dep.Status {
-	case model.StatusHealthy, model.StatusFailed:
-		return true
+	case model.StatusDestroying, model.StatusDestroyed:
+		return false
 	}
-	return false
+	if dep.VMStatus != "" && dep.VMStatus != model.VMStatusRunning {
+		return false
+	}
+	return true
 }

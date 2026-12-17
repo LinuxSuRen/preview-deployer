@@ -200,3 +200,31 @@ func TestComposeEnvPublishesConfiguredTagVariable(t *testing.T) {
 		t.Fatalf("default name must not be injected once a custom one is set:\n%s", custom)
 	}
 }
+
+func TestApplyURLsDerivesAppAndHealthURLs(t *testing.T) {
+	project := &model.Project{PreviewPort: 8090, HealthPath: "/healthz"}
+	dep := &model.Deployment{VMIP: "192.0.2.10"}
+	applyURLs(project, dep)
+	if dep.HealthURL != "http://192.0.2.10:8090/healthz" {
+		t.Fatalf("health url = %q", dep.HealthURL)
+	}
+	if dep.AppURL != "http://192.0.2.10:8090/" {
+		t.Fatalf("app url defaults to the preview port: %q", dep.AppURL)
+	}
+
+	custom := &model.Project{PreviewPort: 8090, HealthPath: "/healthz", AppPort: 8080, AppPath: "/app"}
+	dep2 := &model.Deployment{VMIP: "192.0.2.11"}
+	applyURLs(custom, dep2)
+	if dep2.AppURL != "http://192.0.2.11:8080/app" {
+		t.Fatalf("app url = %q", dep2.AppURL)
+	}
+	if dep2.HealthURL != "http://192.0.2.11:8090/healthz" {
+		t.Fatalf("health url = %q", dep2.HealthURL)
+	}
+
+	noIP := &model.Deployment{}
+	applyURLs(custom, noIP)
+	if noIP.AppURL != "" || noIP.HealthURL != "" {
+		t.Fatal("a deployment without an address must not get URLs")
+	}
+}

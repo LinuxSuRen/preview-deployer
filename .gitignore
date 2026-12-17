@@ -21,3 +21,4 @@
 .idea/
 .vscode/
 .DS_Store
+web/tsconfig.tsbuildinfo

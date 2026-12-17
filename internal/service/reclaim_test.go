@@ -123,11 +123,13 @@ func TestTerminalReady(t *testing.T) {
 	}{
 		{"healthy with address", withStatus(model.StatusHealthy, "192.0.2.5"), true},
 		{"failed after the VM came up", withStatus(model.StatusFailed, "192.0.2.5"), true},
-		{"still provisioning", withStatus(model.StatusProvisioning, "192.0.2.5"), false},
-		{"still deploying", withStatus(model.StatusDeploying, "192.0.2.5"), false},
+		{"still deploying but the machine is up", withStatus(model.StatusDeploying, "192.0.2.5"), true},
+		{"still provisioning without a machine", withStatus(model.StatusProvisioning, ""), false},
 		{"destroying", withStatus(model.StatusDestroying, "192.0.2.5"), false},
 		{"destroyed", withStatus(model.StatusDestroyed, "192.0.2.5"), false},
 		{"failed before an address existed", withStatus(model.StatusFailed, ""), false},
+		{"VM failed to start", &model.Deployment{SSHKeyPath: "k", VMIP: "192.0.2.5",
+			Status: model.StatusFailed, VMStatus: model.VMStatusFailed}, false},
 		{"no key yet", &model.Deployment{VMIP: "192.0.2.5", Status: model.StatusHealthy}, false},
 		{"nil deployment", nil, false},
 	}

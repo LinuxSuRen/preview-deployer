@@ -99,6 +99,11 @@ type Project struct {
 	// A project may contain several images, so the deployer publishes the tag as
 	// PREVIEW_TAG instead of hard coding one image reference.
 	ImageTagTemplate string `gorm:"size:128;default:pr-{number}-{sha}" json:"image_tag_template"`
+	// AppPort / AppPath describe what a reviewer opens. The health probe may live
+	// on a different port than the application itself (an API vs a web UI), so
+	// they are configured separately. AppPort 0 means "same as PreviewPort".
+	AppPort int    `json:"app_port"`
+	AppPath string `gorm:"size:255" json:"app_path"`
 	// ImageTagEnv names the compose variable that receives the rendered image
 	// tag. Empty means IMAGE_TAG; PREVIEW_TAG is always provided as well.
 	ImageTagEnv string `gorm:"size:64" json:"image_tag_env"`
@@ -169,6 +174,7 @@ type Deployment struct {
 	ImageRef    string     `gorm:"size:255" json:"image_ref"`
 	Status      string     `gorm:"size:32" json:"status"`
 	HealthURL   string     `gorm:"size:255" json:"health_url"`
+	AppURL      string     `gorm:"size:255" json:"app_url"`
 	Error       string     `gorm:"type:text" json:"error"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`

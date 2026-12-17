@@ -177,6 +177,10 @@ func (a *Agent) cycle(ctx context.Context) error {
 
 // apply writes the compose file and environment, then brings the stack up.
 func (a *Agent) apply(ctx context.Context, desired *DesiredState) error {
+	// One apply (compose up + health) must not outlive its budget; otherwise a
+	// hung pull keeps the agent busy forever.
+	ctx, cancel := context.WithTimeout(ctx, a.cfg.Timeout)
+	defer cancel()
 	a.setPhase("applying", fmt.Sprintf("应用 revision %d", desired.Revision))
 	if err := a.report(ctx, desired.Revision, "applying", "开始应用 compose"); err != nil {
 		log.Printf("report applying: %v", err)

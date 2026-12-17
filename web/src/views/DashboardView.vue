@@ -371,10 +371,17 @@ onUnmounted(() => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="health_url" label="地址" min-width="220">
+        <el-table-column label="应用地址" min-width="240">
           <template #default="{ row }">
-            <a v-if="row.health_url" :href="row.health_url" target="_blank" rel="noreferrer" class="mono">
-              {{ row.health_url }}
+            <a
+              v-if="row.app_url || row.health_url"
+              :href="row.app_url || row.health_url"
+              target="_blank"
+              rel="noreferrer"
+              class="mono"
+              :title="row.health_url ? `健康检查：${row.health_url}` : ''"
+            >
+              {{ row.app_url || row.health_url }}
             </a>
             <span v-else class="muted">-</span>
           </template>

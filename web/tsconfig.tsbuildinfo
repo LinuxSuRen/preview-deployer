@@ -1,1 +1,0 @@
-{"root":["./src/api.ts","./src/auth.ts","./src/env.d.ts","./src/main.ts","./src/permission.ts","./src/types.ts","./src/App.vue","./src/views/DashboardView.vue","./src/views/EventsView.vue","./src/views/LoginView.vue","./src/views/ProjectsView.vue","./src/views/SettingsView.vue","./src/views/TargetsView.vue","./src/views/UsersView.vue"],"version":"5.6.3"}

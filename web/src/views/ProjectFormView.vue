@@ -27,6 +27,8 @@ const form = reactive({
   labels: props.project?.labels ?? '',
   branches: props.project?.branches ?? '',
   preview_port: props.project?.preview_port ?? 8080,
+  app_port: props.project?.app_port ?? 0,
+  app_path: props.project?.app_path ?? '/',
   health_path: props.project?.health_path ?? '/healthz',
   cpu: props.project?.cpu ?? 2,
   memory_mb: props.project?.memory_mb ?? 4096,
@@ -146,7 +148,17 @@ onMounted(loadTargets)
         <el-form-item label="监控分支">
           <el-input v-model="form.branches" placeholder="分支有新提交就重建环境；多个用逗号分隔，留空表示不跟踪分支" />
         </el-form-item>
-        <el-form-item label="预览端口"><el-input-number v-model="form.preview_port" :min="1" :max="65535" /></el-form-item>
+        <el-form-item label="预览端口">
+          <el-input-number v-model="form.preview_port" :min="1" :max="65535" />
+          <span class="muted">健康检查探这个端口的「健康路径」</span>
+        </el-form-item>
+        <el-form-item label="应用端口">
+          <el-input-number v-model="form.app_port" :min="0" :max="65535" />
+          <span class="muted">浏览器访问的端口，留 0 表示与预览端口相同</span>
+        </el-form-item>
+        <el-form-item label="应用路径">
+          <el-input v-model="form.app_path" placeholder="/" />
+        </el-form-item>
         <el-form-item label="健康路径"><el-input v-model="form.health_path" /></el-form-item>
         <el-form-item label="CPU"><el-input-number v-model="form.cpu" :min="1" :max="64" /></el-form-item>
         <el-form-item label="内存 MB"><el-input-number v-model="form.memory_mb" :min="512" :step="512" /></el-form-item>

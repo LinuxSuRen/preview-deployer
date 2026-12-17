@@ -208,8 +208,9 @@ func (d *Deployer) ApplyAgentReport(project *model.Project, dep *model.Deploymen
 	if report.IP != "" && report.IP != dep.VMIP {
 		logger.Info("agent reported its address", "deployment", dep.ID, "old", dep.VMIP, "new", report.IP)
 		dep.VMIP = report.IP
-		// A moved address invalidates the URL derived from the old one.
+		// A moved address invalidates the URLs derived from the old one.
 		dep.HealthURL = ""
+		dep.AppURL = ""
 	}
 	d.DB.Save(dep)
 
@@ -245,16 +246,8 @@ func (d *Deployer) ApplyAgentReport(project *model.Project, dep *model.Deploymen
 // markHealthy finishes a successful deployment: it records the URL, emits the
 // event and comments on the pull request.
 func (d *Deployer) markHealthy(project *model.Project, dep *model.Deployment) {
-	port := project.PreviewPort
-	if port == 0 {
-		port = 8080
-	}
-	path := project.HealthPath
-	if path == "" {
-		path = "/healthz"
-	}
-	if dep.HealthURL == "" {
-		dep.HealthURL = fmt.Sprintf("http://%s:%d%s", dep.VMIP, port, path)
+	if dep.HealthURL == "" || dep.AppURL == "" {
+		applyURLs(project, dep)
 	}
 	dep.Status = model.StatusHealthy
 	dep.Error = ""
@@ -379,6 +372,7 @@ func (d *Deployer) CleanupProject(ctx context.Context, project *model.Project) {
 		dep.SSHKeyPath = ""
 		dep.VMIP = ""
 		dep.HealthURL = ""
+		dep.AppURL = ""
 		d.DB.Save(dep)
 		d.Events.Emit(EventEnvDestroyed, &project.ID, &dep.ID, "项目删除，环境已回收",
 			map[string]any{"vm": dep.VMName, "ref": dep.RefKey})

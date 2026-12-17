@@ -18,6 +18,8 @@ type projectRequest struct {
 	DeployMode       string `json:"deploy_mode"`
 	ComposeFile      string `json:"compose_file"`
 	ImageTagTemplate string `json:"image_tag_template"`
+	AppPort          int    `json:"app_port"`
+	AppPath          string `json:"app_path"`
 	ImageTagEnv      string `json:"image_tag_env"`
 	HTTPProxy        string `json:"http_proxy"`
 	NoProxy          string `json:"no_proxy"`
@@ -99,6 +101,8 @@ func (h *Handler) CreateProject(c *gin.Context) {
 		TargetID: req.TargetID, DeployMode: defaultStr(req.DeployMode, model.DeployModeCompose),
 		ComposeFile:      defaultStr(req.ComposeFile, "docker-compose.yml"),
 		ImageTagTemplate: defaultStr(req.ImageTagTemplate, "pr-{number}-{sha}"),
+		AppPort:          req.AppPort,
+		AppPath:          strings.TrimSpace(req.AppPath),
 		ImageTagEnv:      strings.TrimSpace(req.ImageTagEnv),
 		HTTPProxy:        strings.TrimSpace(req.HTTPProxy),
 		NoProxy:          strings.TrimSpace(req.NoProxy),
@@ -153,6 +157,9 @@ func (h *Handler) UpdateProject(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "bad_env_name", "镜像 Tag 环境变量名只能是字母、数字和下划线，且不能以数字开头")
 		return
 	}
+	// Assigned unconditionally so clearing them falls back to defaults.
+	project.AppPort = req.AppPort
+	project.AppPath = strings.TrimSpace(req.AppPath)
 	project.ImageTagEnv = strings.TrimSpace(req.ImageTagEnv)
 	project.HTTPProxy = strings.TrimSpace(req.HTTPProxy)
 	project.NoProxy = strings.TrimSpace(req.NoProxy)
