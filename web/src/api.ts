@@ -140,6 +140,8 @@ export const api = {
     request('/webhook-endpoints', { method: 'POST', body: JSON.stringify(body) }),
   deleteWebhookEndpoint: (id: number) =>
     request(`/webhook-endpoints/${id}`, { method: 'DELETE' }),
+  deploymentLogs: (id: number, tail = 200) =>
+    request<{ text: string; truncated: boolean }>(`/deployments/${id}/logs?tail=${tail}`),
   getSettings: () => request<PollerStatus>('/settings'),
   saveOutboundProxy: (proxy: string, noProxy: string) =>
     request<PollerStatus>('/settings', {
