@@ -18,6 +18,7 @@ type projectRequest struct {
 	DeployMode       string `json:"deploy_mode"`
 	ComposeFile      string `json:"compose_file"`
 	ImageTagTemplate string `json:"image_tag_template"`
+	ImageTagEnv      string `json:"image_tag_env"`
 	HTTPProxy        string `json:"http_proxy"`
 	NoProxy          string `json:"no_proxy"`
 	RegistryHost     string `json:"registry_host"`
@@ -44,6 +45,22 @@ func (h *Handler) ListProjects(c *gin.Context) {
 	paged(c, items, total, page, size)
 }
 
+// validEnvName reports whether a value can be used as a compose variable name.
+func validEnvName(name string) bool {
+	if name == "" {
+		return true
+	}
+	for i, r := range name {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z', r == '_':
+		case i > 0 && r >= '0' && r <= '9':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // markRegistryConfigured fills the response flag without exposing the secret.
 func markRegistryConfigured(projects []model.Project) {
 	for i := range projects {
@@ -68,6 +85,10 @@ func (h *Handler) CreateProject(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "secret_failed", "创建项目失败，请稍后重试")
 		return
 	}
+	if !validEnvName(strings.TrimSpace(req.ImageTagEnv)) {
+		fail(c, http.StatusBadRequest, "bad_env_name", "镜像 Tag 环境变量名只能是字母、数字和下划线，且不能以数字开头")
+		return
+	}
 	sealed, err := service.SealSecret(h.Cfg.JWTSecret, req.RegistryPassword)
 	if err != nil {
 		fail(c, http.StatusBadRequest, "secret", "镜像仓库凭据无法保存")
@@ -78,6 +99,7 @@ func (h *Handler) CreateProject(c *gin.Context) {
 		TargetID: req.TargetID, DeployMode: defaultStr(req.DeployMode, model.DeployModeCompose),
 		ComposeFile:      defaultStr(req.ComposeFile, "docker-compose.yml"),
 		ImageTagTemplate: defaultStr(req.ImageTagTemplate, "pr-{number}-{sha}"),
+		ImageTagEnv:      strings.TrimSpace(req.ImageTagEnv),
 		HTTPProxy:        strings.TrimSpace(req.HTTPProxy),
 		NoProxy:          strings.TrimSpace(req.NoProxy),
 		RegistryHost:     strings.TrimSpace(req.RegistryHost),
@@ -127,6 +149,11 @@ func (h *Handler) UpdateProject(c *gin.Context) {
 	// Credentials: host/user are replaced together with the (optional) password.
 	// An empty host clears the whole credential set; an empty password keeps the
 	// stored one so editing other fields never wipes the secret.
+	if !validEnvName(strings.TrimSpace(req.ImageTagEnv)) {
+		fail(c, http.StatusBadRequest, "bad_env_name", "镜像 Tag 环境变量名只能是字母、数字和下划线，且不能以数字开头")
+		return
+	}
+	project.ImageTagEnv = strings.TrimSpace(req.ImageTagEnv)
 	project.HTTPProxy = strings.TrimSpace(req.HTTPProxy)
 	project.NoProxy = strings.TrimSpace(req.NoProxy)
 	project.RegistryHost = strings.TrimSpace(req.RegistryHost)
@@ -135,7 +162,11 @@ func (h *Handler) UpdateProject(c *gin.Context) {
 		project.RegistryUser = ""
 		project.RegistryPassword = ""
 	} else if req.RegistryPassword != "" {
-		sealed, err := service.SealSecret(h.Cfg.JWTSecret, req.RegistryPassword)
+		if !validEnvName(strings.TrimSpace(req.ImageTagEnv)) {
+		fail(c, http.StatusBadRequest, "bad_env_name", "镜像 Tag 环境变量名只能是字母、数字和下划线，且不能以数字开头")
+		return
+	}
+	sealed, err := service.SealSecret(h.Cfg.JWTSecret, req.RegistryPassword)
 		if err != nil {
 			fail(c, http.StatusBadRequest, "secret", "镜像仓库凭据无法保存")
 			return

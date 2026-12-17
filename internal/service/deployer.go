@@ -307,6 +307,7 @@ func (d *Deployer) imageTag(project *model.Project, ev PREvent) string {
 func composeEnv(project *model.Project, dep *model.Deployment) []string {
 	env := []string{
 		"PREVIEW_TAG=" + dep.ImageRef,
+		imageTagEnvName(project) + "=" + dep.ImageRef,
 		"PREVIEW_SHA=" + dep.HeadSHA,
 		"PREVIEW_SHORT_SHA=" + shortSHA(dep.HeadSHA),
 		"PREVIEW_REF=" + dep.HeadRef,
@@ -348,6 +349,16 @@ func (d *Deployer) sourceArchive(project *model.Project, dep *model.Deployment) 
 		return nil, nil
 	}
 	return d.GitHub.sourceArchive(repo, ref, composeDir(project))
+}
+
+// imageTagEnvName is the compose variable that receives the rendered tag. Projects
+// can pick their own name (for example IMAGE_TAG) and it defaults to IMAGE_TAG.
+func imageTagEnvName(project *model.Project) string {
+	name := strings.TrimSpace(project.ImageTagEnv)
+	if name == "" {
+		name = "IMAGE_TAG"
+	}
+	return name
 }
 
 // registryLogin signs the VM in to the project registry, if credentials are

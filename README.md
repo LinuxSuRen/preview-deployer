@@ -24,6 +24,7 @@
 | PR 生命周期 | 监听 `opened` / `reopened` / `synchronize` / `closed` 自动创建与回收环境 |
 | 虚拟机提供方 | `libvirt` 实现，位于 `provider.Provider` 接口之后，可扩展到其他系统 |
 | 自动就绪 | 新增项目即开始监听，Webhook 地址与密钥在界面上一键复制 |
+| Tag 变量名 | 渲染的 tag 注入到项目指定的环境变量（默认 `IMAGE_TAG`，`PREVIEW_TAG` 始终可用） |
 | 多镜像 + tag 注入 | 项目不绑定单个镜像：只渲染一个 **tag**（默认 `pr-{number}-{sha}`，支持 `{branch}` / `{ref}`），compose 里用 `${PREVIEW_TAG}` 给任意多个镜像复用 |
 | 目录投递 | 把 compose 文件所在目录（含子目录）一起投递到虚拟机，`./` 相对挂载与 `build:` 上下文可用 |
 | HTTP 代理 | 项目可配置出口代理：写入虚拟机的 shell 环境、apt 与 docker daemon（拉镜像走代理），agent 模式同样注入到 docker 命令 |

@@ -45,3 +45,21 @@ func testDB(t *testing.T) *gorm.DB {
 	}
 	return db
 }
+
+func TestValidEnvName(t *testing.T) {
+	cases := map[string]bool{
+		"":             true,
+		"IMAGE_TAG":    true,
+		"_PRIVATE":     true,
+		"TAG2":         true,
+		"2TAG":         false,
+		"IMAGE-TAG":    false,
+		"IMAGE TAG":    false,
+		"TAG;rm -rf /": false,
+	}
+	for name, want := range cases {
+		if got := validEnvName(name); got != want {
+			t.Fatalf("validEnvName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

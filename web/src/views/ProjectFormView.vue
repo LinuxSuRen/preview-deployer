@@ -18,6 +18,7 @@ const form = reactive({
   deploy_mode: props.project?.deploy_mode ?? 'compose',
   compose_file: props.project?.compose_file ?? 'docker-compose.yml',
   image_tag_template: props.project?.image_tag_template ?? 'pr-{number}-{sha}',
+  image_tag_env: props.project?.image_tag_env ?? '',
   http_proxy: props.project?.http_proxy ?? '',
   no_proxy: props.project?.no_proxy ?? '',
   registry_host: props.project?.registry_host ?? '',
@@ -102,6 +103,14 @@ onMounted(loadTargets)
             只注入 tag，不写死镜像：compose 里用 PREVIEW_TAG 引用，一个项目可以有多个镜像。
             可用占位符：{number}、{sha}、{branch}、{ref}；另有 PREVIEW_SHA / PREVIEW_SHORT_SHA /
             PREVIEW_BRANCH / PREVIEW_PR / PREVIEW_REF / PREVIEW_REGISTRY 可直接使用。
+          </span>
+        </el-form-item>
+        <el-form-item label="Tag 变量名">
+          <el-input v-model="form.image_tag_env" placeholder="IMAGE_TAG" />
+          <span class="muted">
+            渲染出的 tag（例如 <span class="mono">pr-12-e2138026</span>）会写进这个环境变量，
+            供 compose 里的多个镜像复用；留空即 <span class="mono">IMAGE_TAG</span>，
+            <span class="mono">PREVIEW_TAG</span> 始终可用。
           </span>
         </el-form-item>
         <el-form-item label="HTTP 代理">

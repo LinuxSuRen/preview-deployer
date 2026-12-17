@@ -371,9 +371,6 @@ onUnmounted(() => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="image_ref" label="镜像 Tag" min-width="240">
-          <template #default="{ row }"><span class="mono">{{ row.image_ref || '-' }}</span></template>
-        </el-table-column>
         <el-table-column prop="health_url" label="地址" min-width="220">
           <template #default="{ row }">
             <a v-if="row.health_url" :href="row.health_url" target="_blank" rel="noreferrer" class="mono">

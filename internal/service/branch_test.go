@@ -180,3 +180,23 @@ func TestDesiredFingerprintCoversRegistryCredentials(t *testing.T) {
 		t.Fatal("rotating the password must change the fingerprint")
 	}
 }
+
+func TestComposeEnvPublishesConfiguredTagVariable(t *testing.T) {
+	dep := &model.Deployment{ImageRef: "pr-12-e2138026", HeadSHA: "e2138026", HeadRef: "feat/x", PRNumber: 12}
+
+	defaulted := strings.Join(composeEnv(&model.Project{}, dep), "\n")
+	if !strings.Contains(defaulted, "IMAGE_TAG=pr-12-e2138026") {
+		t.Fatalf("default tag variable missing:\n%s", defaulted)
+	}
+	if !strings.Contains(defaulted, "PREVIEW_TAG=pr-12-e2138026") {
+		t.Fatalf("PREVIEW_TAG must stay available:\n%s", defaulted)
+	}
+
+	custom := strings.Join(composeEnv(&model.Project{ImageTagEnv: "APP_IMAGE_TAG"}, dep), "\n")
+	if !strings.Contains(custom, "APP_IMAGE_TAG=pr-12-e2138026") {
+		t.Fatalf("custom tag variable missing:\n%s", custom)
+	}
+	if strings.Contains(custom, "\nIMAGE_TAG=") {
+		t.Fatalf("default name must not be injected once a custom one is set:\n%s", custom)
+	}
+}
