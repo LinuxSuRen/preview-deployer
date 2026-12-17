@@ -222,14 +222,15 @@ func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) e
 		if dep != nil && !isInFlight(dep.Status) && !deployModeMatches(project, dep) {
 			logger.Info("poll: deploy mode changed, rebuilding", "repo", project.RepoFullName,
 				"pr", pr.Number, "mode", project.DeployMode)
-			p.Deployer.Apply(ctx, project, ev)
+			go p.Deployer.Apply(ctx, project, ev)
 			continue
 		}
 		switch decidePollAction(dep, pr.Head.SHA, satisfied) {
 		case pollDeploy:
 			logger.Info("poll: deploying", "repo", project.RepoFullName, "pr", pr.Number,
 				"sha", shortSHA(pr.Head.SHA))
-			p.Deployer.Apply(ctx, project, ev)
+			// A slow deployment must not stall the reconcile of other projects.
+			go p.Deployer.Apply(ctx, project, ev)
 		case pollDestroy:
 			logger.Info("poll: reclaiming environment of a PR that no longer qualifies",
 				"repo", project.RepoFullName, "pr", pr.Number, "labels", project.Labels)
@@ -261,13 +262,13 @@ func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) e
 		if dep != nil && !isInFlight(dep.Status) && !deployModeMatches(project, dep) {
 			logger.Info("poll: deploy mode changed, rebuilding branch", "repo", project.RepoFullName,
 				"branch", branch, "mode", project.DeployMode)
-			p.Deployer.Apply(ctx, project, ev)
+			go p.Deployer.Apply(ctx, project, ev)
 			continue
 		}
 		if decidePollAction(dep, sha, true) == pollDeploy {
 			logger.Info("poll: deploying branch", "repo", project.RepoFullName,
 				"branch", branch, "sha", shortSHA(sha))
-			p.Deployer.Apply(ctx, project, ev)
+			go p.Deployer.Apply(ctx, project, ev)
 		}
 	}
 

@@ -37,21 +37,42 @@ func Dial(host string, port int, user, keyPath string) (*Client, error) {
 }
 
 // Jump opens a connection to addr through this client.
+// jumpDialTimeout bounds the hop through the hypervisor. ssh.Client.Dial does not
+// honour ClientConfig.Timeout, so without this a VM whose network is not up yet
+// blocks the caller (and, when the caller is the poller, the whole reconcile
+// loop) indefinitely.
+const jumpDialTimeout = 20 * time.Second
+
 func (c *Client) Jump(addr, user, keyPath string) (*Client, error) {
 	cfg, err := configFor(user, keyPath)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := c.client.Dial("tcp", addr)
-	if err != nil {
-		return nil, err
+	type result struct {
+		client *Client
+		err    error
 	}
-	ncc, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
-	if err != nil {
-		_ = conn.Close()
-		return nil, err
+	done := make(chan result, 1)
+	go func() {
+		conn, err := c.client.Dial("tcp", addr)
+		if err != nil {
+			done <- result{nil, err}
+			return
+		}
+		ncc, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
+		if err != nil {
+			_ = conn.Close()
+			done <- result{nil, err}
+			return
+		}
+		done <- result{&Client{client: ssh.NewClient(ncc, chans, reqs)}, nil}
+	}()
+	select {
+	case out := <-done:
+		return out.client, out.err
+	case <-time.After(jumpDialTimeout):
+		return nil, fmt.Errorf("连接 %s 超时", addr)
 	}
-	return &Client{client: ssh.NewClient(ncc, chans, reqs)}, nil
 }
 
 // Run executes a command and returns combined stdout+stderr.
