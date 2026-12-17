@@ -163,10 +163,10 @@ func (h *Handler) UpdateProject(c *gin.Context) {
 		project.RegistryPassword = ""
 	} else if req.RegistryPassword != "" {
 		if !validEnvName(strings.TrimSpace(req.ImageTagEnv)) {
-		fail(c, http.StatusBadRequest, "bad_env_name", "镜像 Tag 环境变量名只能是字母、数字和下划线，且不能以数字开头")
-		return
-	}
-	sealed, err := service.SealSecret(h.Cfg.JWTSecret, req.RegistryPassword)
+			fail(c, http.StatusBadRequest, "bad_env_name", "镜像 Tag 环境变量名只能是字母、数字和下划线，且不能以数字开头")
+			return
+		}
+		sealed, err := service.SealSecret(h.Cfg.JWTSecret, req.RegistryPassword)
 		if err != nil {
 			fail(c, http.StatusBadRequest, "secret", "镜像仓库凭据无法保存")
 			return
