@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -107,6 +108,44 @@ func (p *Poller) runIfDue(ctx context.Context) {
 
 // RunOnce performs one reconcile pass over every enabled project. Passes never
 // overlap: if one is already running this is a no-op.
+// recheckUnhealthy probes environments that are not healthy yet but still have a
+// machine. Health is a property of the running service: if it answers 200 now, the
+// deployment is successful even if an earlier attempt timed out.
+func (p *Poller) recheckUnhealthy(ctx context.Context) {
+	var deps []model.Deployment
+	if err := p.DB.Where("destroyed_at IS NULL AND vm_ip <> '' AND status IN ?",
+		[]string{model.StatusDeploying, model.StatusFailed}).
+		Order("id desc").Limit(20).Find(&deps).Error; err != nil {
+		logger.Warn("health recheck: list deployments failed", "err", err)
+		return
+	}
+	for i := range deps {
+		if ctx.Err() != nil {
+			return
+		}
+		dep := &deps[i]
+		var project model.Project
+		if err := p.DB.First(&project, dep.ProjectID).Error; err != nil {
+			continue
+		}
+		if dep.HealthURL == "" || dep.AppURL == "" {
+			applyURLs(&project, dep)
+			p.DB.Save(dep)
+		}
+		code, err := ProbeHealth(ctx, HealthURLOf(&project, dep))
+		if err != nil {
+			continue
+		}
+		if code != http.StatusOK {
+			continue
+		}
+		logger.Info("health recheck: service answers 200, marking healthy",
+			"deployment", dep.ID, "url", dep.HealthURL, "previous", dep.Status)
+		dep.VMStatus = model.VMStatusRunning
+		p.Deployer.markHealthy(&project, dep)
+	}
+}
+
 func (p *Poller) RunOnce(ctx context.Context) error {
 	if !p.runMu.TryLock() {
 		return nil
@@ -126,6 +165,9 @@ func (p *Poller) RunOnce(ctx context.Context) error {
 	// deciding anything else: they would otherwise be skipped as "in flight"
 	// forever and the environment would never settle.
 	p.recoverStale(ctx)
+	// Environments are judged by their service, not by how they got there: a slow
+	// pull, a retry or a manual fix that finally answers 200 is a success.
+	p.recheckUnhealthy(ctx)
 
 	var projects []model.Project
 	if err := p.DB.Where("enabled = ?", true).Find(&projects).Error; err != nil {

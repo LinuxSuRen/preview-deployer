@@ -195,10 +195,9 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 		return
 	}
 	dep.VMIP = vm.IP
-	// A new machine invalidates URLs derived from the previous address; they are
-	// recomputed once the deployment is healthy.
-	dep.HealthURL = ""
-	dep.AppURL = ""
+	// The address is enough to offer links: the operator may want to open the
+	// environment while it is still deploying (or after a slow start).
+	applyURLs(project, dep)
 	dep.VMStatus = model.VMStatusRunning
 	dep.Status = model.StatusDeploying
 	d.DB.Save(dep)
@@ -746,7 +745,8 @@ func (d *Deployer) waitHealthy(ctx context.Context, prov provider.Provider, proj
 	applyURLs(project, dep)
 	d.DB.Save(dep)
 
-	cmd := fmt.Sprintf("curl -fsS -m 5 'http://127.0.0.1:%d%s' >/dev/null", port, path)
+	// Only 200 means the application is really serving.
+	cmd := fmt.Sprintf("curl -s -o /dev/null -m 5 -w '%%{http_code}' 'http://127.0.0.1:%d%s'", port, path)
 	deadline := time.Now().Add(d.Cfg.HealthTimeout)
 	for time.Now().Before(deadline) {
 		select {
@@ -754,7 +754,7 @@ func (d *Deployer) waitHealthy(ctx context.Context, prov provider.Provider, proj
 			return ctx.Err()
 		default:
 		}
-		if _, err := conn.Run(cmd); err == nil {
+		if out, err := conn.Run(cmd); err == nil && strings.TrimSpace(out) == "200" {
 			return nil
 		}
 		time.Sleep(5 * time.Second)

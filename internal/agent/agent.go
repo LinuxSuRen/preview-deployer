@@ -85,6 +85,8 @@ type Agent struct {
 	removedAt int
 	// appliedFingerprint guards against re-applying the same desired state.
 	appliedFingerprint string
+	// retryAt delays the next attempt after a slow or failed apply.
+	retryAt time.Time
 }
 
 // New builds an agent from the environment.
@@ -162,17 +164,30 @@ func (a *Agent) cycle(ctx context.Context) error {
 	}
 
 	// Act on a new revision or on changed content (for example registry
-	// credentials edited in the project settings). Retrying the same state after
-	// a failure would hammer the VM every poll, so the fingerprint is recorded on
-	// every attempt, successful or not.
+	// credentials edited in the project settings). The fingerprint is recorded only
+	// after a healthy result: a slow start (image pulls, a manual fix in between)
+	// keeps being retried instead of being forgotten.
 	a.mu.RLock()
 	fingerprint := a.appliedFingerprint
+	retryAt := a.retryAt
 	a.mu.RUnlock()
 	if !shouldApply(desired, applied, fingerprint) {
 		return nil
 	}
+	if time.Now().Before(retryAt) {
+		return nil
+	}
+	if err := a.apply(ctx, desired); err != nil {
+		if err == errRetryLater {
+			return nil
+		}
+		// A hard failure is retried eventually, not on every poll.
+		a.setRetryAfter(5 * time.Minute)
+		return err
+	}
 	a.setFingerprint(desired.Fingerprint)
-	return a.apply(ctx, desired)
+	a.setRetryAfter(0)
+	return nil
 }
 
 // apply writes the compose file and environment, then brings the stack up.
@@ -226,9 +241,17 @@ func (a *Agent) apply(ctx context.Context, desired *DesiredState) error {
 	}
 	out, err := a.compose(ctx, "up", "-d", "--remove-orphans")
 	if err != nil {
+		if ctx.Err() != nil {
+			// The daemon keeps pulling in the background; killing the client is not
+			// evidence that the deployment failed.
+			return a.later(ctx, desired, "镜像拉取/启动超过本次预算，继续观察并重试")
+		}
 		return a.fail(ctx, desired, "docker compose up 失败: "+trim(out))
 	}
 	if err := a.waitHealthy(ctx, desired); err != nil {
+		if ctx.Err() != nil {
+			return a.later(ctx, desired, "健康检查超时，容器可能仍在启动，继续观察并重试")
+		}
 		return a.fail(ctx, desired, err.Error())
 	}
 	a.markApplied(desired.Revision, "healthy", "应用已就绪")
@@ -303,7 +326,9 @@ func (a *Agent) waitHealthy(ctx context.Context, desired *DesiredState) error {
 		if err == nil {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
-			if resp.StatusCode >= 200 && resp.StatusCode < 400 {
+			// Only 200 means the service is really serving; redirects and empty
+			// responses are not evidence that the application works.
+			if resp.StatusCode == http.StatusOK {
 				return nil
 			}
 			last = fmt.Sprintf("HTTP %d", resp.StatusCode)
@@ -314,6 +339,32 @@ func (a *Agent) waitHealthy(ctx context.Context, desired *DesiredState) error {
 	}
 	ps, _ := a.compose(ctx, "ps")
 	return fmt.Errorf("健康检查超时（%s）：%s\n%s", url, last, trim(ps))
+}
+
+// errRetryLater tells the cycle that this attempt merely ran out of budget.
+var errRetryLater = errors.New("retry later")
+
+// later keeps the deployment in "applying" and schedules another attempt: a slow
+// image pull is not a failure.
+func (a *Agent) later(ctx context.Context, desired *DesiredState, message string) error {
+	log.Printf("apply deferred: %s", message)
+	a.setPhase("applying", message)
+	if err := a.report(ctx, desired.Revision, "applying", message); err != nil {
+		log.Printf("report deferred: %v", err)
+	}
+	a.setRetryAfter(60 * time.Second)
+	return errRetryLater
+}
+
+// setRetryAfter schedules the next apply attempt.
+func (a *Agent) setRetryAfter(d time.Duration) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if d == 0 {
+		a.retryAt = time.Time{}
+		return
+	}
+	a.retryAt = time.Now().Add(d)
 }
 
 // fail records a failed apply locally and on the control plane.
