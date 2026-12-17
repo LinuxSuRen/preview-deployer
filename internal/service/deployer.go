@@ -456,6 +456,14 @@ func (d *Deployer) composeFile(project *model.Project, dep *model.Deployment) ([
 	if err == nil {
 		return content, label, nil
 	}
+	if !IsMissingRef(err) && IsNotFound(err) && dep.HeadSHA != "" {
+		// The ref exists but the configured file does not: naming the compose
+		// files this ref does have saves a round trip of guessing.
+		if candidates := d.GitHub.ComposeCandidates(repo, dep.HeadSHA); len(candidates) > 0 {
+			return nil, label, fmt.Errorf("%w（该 ref 上的候选：%s）", err, strings.Join(candidates, ", "))
+		}
+		return nil, label, err
+	}
 	if dep.HeadRef == "" || !IsMissingRef(err) {
 		return nil, label, err
 	}

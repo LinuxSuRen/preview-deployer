@@ -2,6 +2,7 @@ package service
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -32,5 +33,46 @@ func TestRawFileErrorClassification(t *testing.T) {
 	serverError := &RawFileError{Status: http.StatusInternalServerError, Body: "boom"}
 	if IsMissingRef(serverError) {
 		t.Fatal("5xx must not be treated as a missing ref")
+	}
+}
+
+func TestComposeCandidatesFiltersComposeFiles(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/acme/app/git/trees/abc123" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"tree":[
+			{"path":"preview/docker-compose.yml","type":"blob"},
+			{"path":"server/docker-compose.yml","type":"blob"},
+			{"path":"server/deploy/docker-compose.yml","type":"blob"},
+			{"path":"compose.yaml","type":"blob"},
+			{"path":"README.md","type":"blob"},
+			{"path":"preview","type":"tree"},
+			{"path":"a/b/c/docker-compose.yaml","type":"blob"}
+		]}`))
+	}))
+	defer srv.Close()
+
+	g := NewGitHub("", srv.URL)
+	got := g.ComposeCandidates("acme/app", "abc123")
+	want := []string{
+		"preview/docker-compose.yml",
+		"server/docker-compose.yml",
+		"server/deploy/docker-compose.yml",
+		"compose.yaml",
+		"a/b/c/docker-compose.yaml",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("candidates = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("candidates[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+
+	if g2 := NewGitHub("", srv.URL); len(g2.ComposeCandidates("acme/app", "missing")) != 0 {
+		t.Fatal("a failing tree request must yield no candidates")
 	}
 }

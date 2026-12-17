@@ -218,3 +218,40 @@ func IsNotFound(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound
 }
+
+// ComposeCandidates lists compose-looking files at a ref. It is used only when
+// the configured compose file is missing, to turn a dead end into a hint.
+func (g *GitHub) ComposeCandidates(repo, ref string) []string {
+	path := fmt.Sprintf("/repos/%s/git/trees/%s?recursive=1", repo, ref)
+	raw, err := g.do(http.MethodGet, path, nil, "application/vnd.github+json")
+	if err != nil {
+		return nil
+	}
+	var payload struct {
+		Tree []struct {
+			Path string `json:"path"`
+			Type string `json:"type"`
+		} `json:"tree"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil
+	}
+	out := make([]string, 0, 4)
+	for _, entry := range payload.Tree {
+		if entry.Type != "blob" {
+			continue
+		}
+		base := entry.Path
+		if index := strings.LastIndex(base, "/"); index >= 0 {
+			base = base[index+1:]
+		}
+		if base == "docker-compose.yml" || base == "docker-compose.yaml" ||
+			base == "compose.yml" || base == "compose.yaml" {
+			out = append(out, entry.Path)
+			if len(out) == 5 {
+				break
+			}
+		}
+	}
+	return out
+}
