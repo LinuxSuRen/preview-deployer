@@ -179,11 +179,22 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 8px 10px 8px 12px;
   border-radius: 10px;
-  background: var(--color-bg-elevated, #1f2937);
+  /* 固定深色，不跟随页面主题：浅色主题下与背景同色就看不见了 */
+  background: #0f172a;
   color: #e2e8f0;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  border: 1px solid rgb(148 163 184 / 45%);
+  box-shadow: 0 12px 32px rgb(15 23 42 / 45%);
+}
+
+.terminal-chip::before {
+  content: '';
+  width: 3px;
+  height: 18px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--el-color-primary, #409eff);
 }
 
 .terminal-chip-title {
@@ -192,4 +203,10 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
+  color: #e2e8f0;
 }
+
+.terminal-chip .el-button {
+  flex: none;
+}
+
