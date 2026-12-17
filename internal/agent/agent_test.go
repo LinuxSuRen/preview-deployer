@@ -72,3 +72,16 @@ func TestTrimKeepsTail(t *testing.T) {
 		t.Fatalf("trim length = %d", len(got))
 	}
 }
+
+func TestShouldApplyOnContentChange(t *testing.T) {
+	desired := &DesiredState{Revision: 3, Fingerprint: "abc"}
+	if !shouldApply(desired, 3, "old") {
+		t.Fatal("a changed fingerprint must trigger apply even with the same revision")
+	}
+	if shouldApply(desired, 3, "abc") {
+		t.Fatal("identical state must not re-apply")
+	}
+	if !shouldApply(desired, 2, "abc") {
+		t.Fatal("a newer revision must apply")
+	}
+}

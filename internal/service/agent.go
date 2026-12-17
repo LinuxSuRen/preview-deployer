@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -24,6 +27,10 @@ type DesiredState struct {
 	Health   string            `json:"health_path"`
 	Registry *RegistryAuth     `json:"registry,omitempty"`
 	Ref      string            `json:"ref,omitempty"`
+	// Fingerprint summarises everything the agent applies. The agent re-applies
+	// when it changes, even if the revision did not (registry credentials are
+	// project settings, not commits).
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // RegistryAuth lets the agent log in to a private registry before pulling.
@@ -72,6 +79,7 @@ func (d *Deployer) DesiredState(project *model.Project, dep *model.Deployment) (
 			state.Env[key] = value
 		}
 	}
+	state.Fingerprint = desiredFingerprint(state)
 	if project.RegistryHost != "" && project.RegistryUser != "" && project.RegistryPassword != "" {
 		password, err := OpenSecret(d.Cfg.JWTSecret, project.RegistryPassword)
 		if err != nil {
@@ -80,6 +88,35 @@ func (d *Deployer) DesiredState(project *model.Project, dep *model.Deployment) (
 		state.Registry = &RegistryAuth{Host: project.RegistryHost, User: project.RegistryUser, Password: password}
 	}
 	return state, nil
+}
+
+// desiredFingerprint hashes everything that affects the running workload so a
+// change in project settings (registry credentials, compose path) is noticed by
+// the agent even without a new commit.
+func desiredFingerprint(state *DesiredState) string {
+	keys := make([]string, 0, len(state.Env))
+	for key := range state.Env {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString(state.Compose)
+	for _, key := range keys {
+		b.WriteString("\n")
+		b.WriteString(key)
+		b.WriteString("=")
+		b.WriteString(state.Env[key])
+	}
+	if state.Registry != nil {
+		b.WriteString("\nregistry=")
+		b.WriteString(state.Registry.Host)
+		b.WriteString("/")
+		b.WriteString(state.Registry.User)
+		b.WriteString("/")
+		b.WriteString(state.Registry.Password)
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:8])
 }
 
 // shouldReapplyInPlace reports whether an agent environment can take a new

@@ -159,3 +159,24 @@ func TestShouldReapplyInPlace(t *testing.T) {
 		})
 	}
 }
+
+func TestDesiredFingerprintCoversRegistryCredentials(t *testing.T) {
+	base := &DesiredState{Revision: 1, Compose: "services: {}", Env: map[string]string{"PREVIEW_TAG": "t1"}}
+	base.Fingerprint = desiredFingerprint(base)
+
+	same := &DesiredState{Revision: 1, Compose: "services: {}", Env: map[string]string{"PREVIEW_TAG": "t1"}}
+	if desiredFingerprint(same) != base.Fingerprint {
+		t.Fatal("identical desired state must produce the same fingerprint")
+	}
+
+	withCreds := &DesiredState{Revision: 1, Compose: "services: {}", Env: map[string]string{"PREVIEW_TAG": "t1"},
+		Registry: &RegistryAuth{Host: "ghcr.io", User: "bot", Password: "token-a"}}
+	first := desiredFingerprint(withCreds)
+	if first == base.Fingerprint {
+		t.Fatal("adding registry credentials must change the fingerprint")
+	}
+	withCreds.Registry.Password = "token-b"
+	if desiredFingerprint(withCreds) == first {
+		t.Fatal("rotating the password must change the fingerprint")
+	}
+}

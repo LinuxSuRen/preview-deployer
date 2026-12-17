@@ -42,6 +42,9 @@ type DesiredState struct {
 	Health   string            `json:"health_path"`
 	Ref      string            `json:"ref"`
 	Registry *RegistryAuth     `json:"registry"`
+	// Fingerprint changes whenever what should run changes, including project
+	// settings such as registry credentials that are not part of a commit.
+	Fingerprint string `json:"fingerprint"`
 }
 
 // RegistryAuth lets the agent log in before pulling.
@@ -71,6 +74,8 @@ type Agent struct {
 	status    Status
 	desired   *DesiredState
 	removedAt int
+	// appliedFingerprint guards against re-applying the same desired state.
+	appliedFingerprint string
 }
 
 // New builds an agent from the environment.
@@ -147,12 +152,17 @@ func (a *Agent) cycle(ctx context.Context) error {
 		return a.report(ctx, desired.Revision, "removed", "应用已卸载")
 	}
 
-	// Only a new revision is worth acting on. Retrying the same revision after a
-	// failure would hammer the VM every poll; the control plane decides when to
-	// retry by bumping the revision.
-	if desired.Revision <= applied {
+	// Act on a new revision or on changed content (for example registry
+	// credentials edited in the project settings). Retrying the same state after
+	// a failure would hammer the VM every poll, so the fingerprint is recorded on
+	// every attempt, successful or not.
+	a.mu.RLock()
+	fingerprint := a.appliedFingerprint
+	a.mu.RUnlock()
+	if !shouldApply(desired, applied, fingerprint) {
 		return nil
 	}
+	a.setFingerprint(desired.Fingerprint)
 	return a.apply(ctx, desired)
 }
 
@@ -180,6 +190,7 @@ func (a *Agent) apply(ctx context.Context, desired *DesiredState) error {
 			"--username", desired.Registry.User, "--password-stdin")
 		login.Stdin = strings.NewReader(desired.Registry.Password)
 		login.Dir = a.cfg.WorkDir
+		login.Env = a.commandEnv()
 		if out, err := login.CombinedOutput(); err != nil {
 			return a.fail(ctx, desired, "docker login 失败: "+trim(string(out)))
 		}
@@ -248,8 +259,26 @@ func (a *Agent) compose(ctx context.Context, args ...string) (string, error) {
 	full := append([]string{"compose"}, args...)
 	cmd := exec.CommandContext(ctx, "docker", full...)
 	cmd.Dir = a.cfg.WorkDir
+	cmd.Env = a.commandEnv()
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// shouldApply reports whether the desired state differs from what the agent last
+// applied: a newer revision, or changed content such as registry credentials.
+func shouldApply(desired *DesiredState, applied int, fingerprint string) bool {
+	if desired.Revision > applied {
+		return true
+	}
+	return desired.Fingerprint != fingerprint
+}
+
+// commandEnv pins DOCKER_CONFIG next to the compose file so the credentials the
+// agent writes are the ones the compose run reads, regardless of HOME.
+func (a *Agent) commandEnv() []string {
+	dir := filepath.Join(a.cfg.WorkDir, ".docker")
+	_ = os.MkdirAll(dir, 0o700)
+	return append(os.Environ(), "DOCKER_CONFIG="+dir)
 }
 
 // Containers returns `docker compose ps` output for the status page.
@@ -328,6 +357,12 @@ func (a *Agent) markApplied(revision int, phase, message string) {
 	if a.desired != nil {
 		a.status.Ref = a.desired.Ref
 	}
+}
+
+func (a *Agent) setFingerprint(value string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.appliedFingerprint = value
 }
 
 func (a *Agent) setServer(ok bool) {
