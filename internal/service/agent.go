@@ -178,6 +178,8 @@ func (d *Deployer) Rebuild(ctx context.Context, project *model.Project, dep *mod
 	dep.Status = model.StatusDestroyed
 	dep.VMStatus = model.VMStatusDestroyed
 	dep.AppStatus = model.AppStatusRemoved
+	dep.HealthURL = ""
+	dep.AppURL = ""
 	dep.DestroyedAt = &now
 	dep.SSHKeyPath = ""
 	dep.VMIP = ""
@@ -291,10 +293,23 @@ func (d *Deployer) ApplyAgentReport(project *model.Project, dep *model.Deploymen
 // markHealthy finishes a successful deployment: it records the URL, emits the
 // event and comments on the pull request.
 func (d *Deployer) markHealthy(project *model.Project, dep *model.Deployment) {
+	// Ready means "the machine is up and the service answers 200". Without an
+	// address there is nothing to probe and nothing to link to.
+	if dep.VMIP == "" {
+		logger.Warn("not marking healthy without an address", "deployment", dep.ID)
+		return
+	}
+	dep.VMStatus = model.VMStatusRunning
 	if dep.HealthURL == "" || dep.AppURL == "" {
 		applyURLs(project, dep)
 	}
 	dep.Status = model.StatusHealthy
+	// One place decides "this environment works", so the per-application state
+	// must agree with the overall one whichever path got here.
+	dep.AppStatus = model.AppStatusHealthy
+	if dep.VMIP != "" {
+		dep.VMStatus = model.VMStatusRunning
+	}
 	dep.Error = ""
 	d.DB.Save(dep)
 	d.Events.Emit(EventDeployOK, &project.ID, &dep.ID, "预览环境部署成功",

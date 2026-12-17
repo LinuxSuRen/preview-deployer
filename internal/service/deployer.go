@@ -195,8 +195,9 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 		return
 	}
 	dep.VMIP = vm.IP
-	// A new machine invalidates URLs derived from the previous address; they are
-	// recomputed once the deployment is healthy.
+	// A new machine invalidates URLs derived from the previous address. The app
+	// address is only produced once the environment is actually ready (see
+	// markHealthy): a link that does not serve 200 is a trap for reviewers.
 	dep.HealthURL = ""
 	dep.AppURL = ""
 	dep.VMStatus = model.VMStatusRunning
@@ -269,6 +270,9 @@ func (d *Deployer) Destroy(ctx context.Context, project *model.Project, ev PREve
 	}
 	RemoveVMKey(dep.SSHKeyPath)
 	dep.SSHKeyPath = ""
+	// A reclaimed environment has no address to offer any more.
+	dep.HealthURL = ""
+	dep.AppURL = ""
 	now := time.Now()
 	dep.Status = model.StatusDestroyed
 	dep.VMStatus = model.VMStatusDestroyed
@@ -743,10 +747,8 @@ func (d *Deployer) waitHealthy(ctx context.Context, prov provider.Provider, proj
 	if path == "" {
 		path = "/healthz"
 	}
-	applyURLs(project, dep)
-	d.DB.Save(dep)
-
-	cmd := fmt.Sprintf("curl -fsS -m 5 'http://127.0.0.1:%d%s' >/dev/null", port, path)
+	// Only 200 means the application is really serving.
+	cmd := fmt.Sprintf("curl -s -o /dev/null -m 5 -w '%%{http_code}' 'http://127.0.0.1:%d%s'", port, path)
 	deadline := time.Now().Add(d.Cfg.HealthTimeout)
 	for time.Now().Before(deadline) {
 		select {
@@ -754,7 +756,7 @@ func (d *Deployer) waitHealthy(ctx context.Context, prov provider.Provider, proj
 			return ctx.Err()
 		default:
 		}
-		if _, err := conn.Run(cmd); err == nil {
+		if out, err := conn.Run(cmd); err == nil && strings.TrimSpace(out) == "200" {
 			return nil
 		}
 		time.Sleep(5 * time.Second)
