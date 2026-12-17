@@ -646,14 +646,24 @@ func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, pr
 	}
 	// docker compose reads .env automatically; writing it keeps the values
 	// visible to anyone debugging the VM.
-	if err := conn.WriteFile("/opt/preview/.env", strings.Join(composeEnv(project, dep), "\n")+"\n"); err != nil {
+	envFile := strings.Join(composeEnv(project, dep), "\n") + "\n"
+	if err := conn.WriteFile("/opt/preview/.env", envFile); err != nil {
 		return fmt.Errorf("upload compose env: %w", err)
+	}
+	// The same facts belong in a login shell too: someone debugging inside the VM
+	// should see IMAGE_TAG / PREVIEW_* without hunting for the compose .env.
+	if _, err := conn.RunInput("sudo tee /etc/profile.d/99-preview-env.sh >/dev/null", envFile); err != nil {
+		logger.Warn("write profile env failed", "deployment", dep.ID, "err", err)
 	}
 	if err := d.deliverSource(conn, project, dep); err != nil {
 		return err
 	}
 	if err := d.registryLogin(project, conn); err != nil {
 		return err
+	}
+	// 让 root 也能用同一份凭据（例如在终端里 sudo docker pull），而不是只有 preview 用户有。
+	if _, err := conn.Run("sudo install -D -m 0600 ~/.docker/config.json /root/.docker/config.json"); err != nil {
+		logger.Warn("copy docker config for root failed", "deployment", dep.ID, "err", err)
 	}
 	ready, err := waitDocker(ctx, conn)
 	if err != nil {

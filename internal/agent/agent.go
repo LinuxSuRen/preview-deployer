@@ -212,6 +212,17 @@ func (a *Agent) apply(ctx context.Context, desired *DesiredState) error {
 		if out, err := login.CombinedOutput(); err != nil {
 			return a.fail(ctx, desired, "docker login 失败: "+trim(string(out)))
 		}
+		// Share the credentials with root and with login shells, so `sudo docker`
+		// and a debugging session see the same registry auth as the deployment.
+		a.runBestEffort(ctx, "sudo", "install", "-D", "-m", "0600",
+			filepath.Join(a.cfg.WorkDir, ".docker", "config.json"), "/root/.docker/config.json")
+	}
+	// Publish the deployment facts to a login shell as well.
+	envFile := filepath.Join(a.cfg.WorkDir, ".env")
+	if data, err := os.ReadFile(envFile); err == nil {
+		cmd := exec.CommandContext(ctx, "sudo", "tee", "/etc/profile.d/99-preview-env.sh")
+		cmd.Stdin = bytes.NewReader(data)
+		_ = cmd.Run()
 	}
 	out, err := a.compose(ctx, "up", "-d", "--remove-orphans")
 	if err != nil {
@@ -318,6 +329,15 @@ func (a *Agent) compose(ctx context.Context, args ...string) (string, error) {
 	cmd.Env = a.commandEnv()
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// runBestEffort runs a helper command and only logs failures.
+func (a *Agent) runBestEffort(ctx context.Context, name string, args ...string) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = a.commandEnv()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		log.Printf("best effort %s failed: %v: %s", name, err, trim(string(out)))
+	}
 }
 
 // shouldApply reports whether the desired state differs from what the agent last
