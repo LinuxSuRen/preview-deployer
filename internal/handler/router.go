@@ -28,6 +28,11 @@ func NewRouter(h *Handler, cfg *config.Config) *gin.Engine {
 	// The browser cannot set an Authorization header on a WebSocket handshake,
 	// so the terminal authenticates itself from the token query parameter.
 	api.GET("/deployments/:id/terminal", h.DeploymentTerminal)
+	// Agents authenticate with the per-environment token issued by the control
+	// plane, not with a user session.
+	api.GET("/agent/binary", h.AgentBinary)
+	api.GET("/agents/:id/desired", h.AgentDesired)
+	api.POST("/agents/:id/status", h.AgentStatus)
 
 	authed := api.Group("", auth.RequireAuth())
 	authed.GET("/auth/me", h.Me)

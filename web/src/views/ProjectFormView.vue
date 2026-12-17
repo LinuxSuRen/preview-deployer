@@ -15,6 +15,7 @@ const form = reactive({
   name: props.project?.name ?? '',
   repo_full_name: props.project?.repo_full_name ?? '',
   target_id: props.project?.target_id ?? 0,
+  deploy_mode: props.project?.deploy_mode ?? 'compose',
   compose_file: props.project?.compose_file ?? 'docker-compose.yml',
   image_tag_template: props.project?.image_tag_template ?? 'pr-{number}-{sha}',
   registry_host: props.project?.registry_host ?? '',
@@ -80,6 +81,17 @@ onMounted(loadTargets)
           <el-select v-model="form.target_id" placeholder="选择 VM 目标" style="width: 100%">
             <el-option v-for="t in targets" :key="t.id" :label="t.name" :value="t.id" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="部署方式">
+          <el-select v-model="form.deploy_mode" style="width: 100%">
+            <el-option label="compose（控制面 SSH 进虚拟机执行）" value="compose" />
+            <el-option label="agent（虚拟机内 agent 拉取期望状态执行）" value="agent" />
+          </el-select>
+          <span class="muted">
+            agent 模式下虚拟机内会以 systemd 方式常驻 preview-agent：它轮询期望状态、执行
+            docker compose、做本地健康检查，并在 <span class="mono">:8099</span> 提供状态页。
+            需要服务端配置 <span class="mono">AGENT_SERVER_URL</span>。
+          </span>
         </el-form-item>
         <el-form-item label="compose 文件"><el-input v-model="form.compose_file" /></el-form-item>
         <el-form-item label="镜像 Tag 模板">

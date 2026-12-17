@@ -20,6 +20,10 @@ type VMSpec struct {
 	MetaData  string
 	// SSHUser is the account created by cloud-init inside the VM.
 	SSHUser string
+	// SkipSSHWait makes Create stop as soon as the VM has a network lease. Agent
+	// mode uses it: the in-VM agent reports back, so waiting for SSH would
+	// reintroduce the very coupling the agent removes.
+	SkipSSHWait bool
 	// SSHKeyPath is the private key of this environment, used to reach the VM.
 	// It is different from the key used to reach the libvirt host.
 	SSHKeyPath string

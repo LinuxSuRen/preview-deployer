@@ -29,6 +29,9 @@ const (
 // Deploy modes.
 const (
 	DeployModeCompose = "compose"
+	// DeployModeAgent lets an in-VM agent pull the desired state and run compose
+	// itself, so the control plane never needs to reach into the VM.
+	DeployModeAgent = "agent"
 )
 
 // User is an operator of preview-deployer.
@@ -121,6 +124,14 @@ type Deployment struct {
 	HeadRepo string `gorm:"size:255" json:"head_repo"`
 	VMName   string `gorm:"size:128" json:"vm_name"`
 	VMIP     string `gorm:"size:64" json:"vm_ip"`
+	// Agent fields drive the in-VM agent when the project deploys that way.
+	// AgentToken authenticates the agent and is never exposed by the API.
+	AgentToken    string     `gorm:"size:64" json:"-"`
+	AgentRevision int        `json:"agent_revision"`
+	AgentApplied  int        `json:"agent_applied"`
+	AgentPhase    string     `gorm:"size:32" json:"agent_phase"`
+	AgentMessage  string     `gorm:"size:512" json:"agent_message"`
+	AgentSeenAt   *time.Time `json:"agent_seen_at"`
 	// SSHKeyPath is the private key generated for this environment alone. It is
 	// deleted together with the VM.
 	SSHKeyPath  string     `gorm:"size:255" json:"-"`

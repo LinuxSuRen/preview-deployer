@@ -106,6 +106,15 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	if dep == nil {
 		dep = &model.Deployment{ProjectID: project.ID}
 	}
+	// Agent mode redeploys in place: the VM is already running the agent, so a
+	// manual redeploy only needs a new revision instead of a new machine.
+	if ev.Force && project.DeployMode == model.DeployModeAgent &&
+		dep != nil && dep.VMName != "" && dep.VMIP != "" &&
+		dep.Status != model.StatusDestroyed && dep.Status != model.StatusDestroying {
+		d.RepublishAgent(project, dep, ev)
+		return
+	}
+
 	dep.PRNumber = ev.Number
 	dep.Source = ev.Source()
 	dep.Branch = ev.Branch
@@ -148,7 +157,22 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	dep.SSHKeyPath = keyPath
 	d.DB.Save(dep)
 
-	userData, metaData, err := d.cloudInit(vmName, pubKey)
+	var install *agentInstall
+	if project.DeployMode == model.DeployModeAgent {
+		if d.Cfg.AgentServerURL == "" {
+			d.failDeploy(project, dep, nil, errors.New("未配置 AGENT_SERVER_URL，无法使用 agent 部署模式"))
+			return
+		}
+		token, err := GenerateAgentToken()
+		if err != nil {
+			d.failDeploy(project, dep, nil, fmt.Errorf("generate agent token: %w", err))
+			return
+		}
+		d.PublishDesired(dep, token)
+		install = &agentInstall{ServerURL: d.Cfg.AgentServerURL, Token: token, VMName: vmName}
+	}
+
+	userData, metaData, err := d.cloudInit(vmName, pubKey, install)
 	if err != nil {
 		d.failDeploy(project, dep, nil, fmt.Errorf("build cloud-init: %w", err))
 		return
@@ -158,6 +182,7 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 		Name: vmName, CPU: project.CPU, MemoryMB: project.MemoryMB, DiskGB: project.DiskGB,
 		BaseImage: target.BaseImage, Network: target.Network, WorkDir: target.WorkDir,
 		UserData: userData, MetaData: metaData, SSHUser: "preview", SSHKeyPath: keyPath,
+		SkipSSHWait: project.DeployMode == model.DeployModeAgent,
 	})
 	if err != nil {
 		d.failDeploy(project, dep, prov, fmt.Errorf("create VM: %w", err))
@@ -171,6 +196,18 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 
 	dep.ImageRef = d.imageTag(project, ev)
 	d.DB.Save(dep)
+
+	// Agent mode hands the work to the in-VM agent: it polls for the desired
+	// state and reports back, so the control plane never reaches into the VM.
+	if project.DeployMode == model.DeployModeAgent {
+		dep.Status = model.StatusDeploying
+		dep.AgentPhase = "published"
+		d.DB.Save(dep)
+		d.Events.Emit(EventDeployStarted, &project.ID, &dep.ID, "已下发期望状态，等待 agent 应用",
+			map[string]any{"revision": dep.AgentRevision})
+		go d.watchAgent(project, dep.ID, dep.AgentRevision)
+		return
+	}
 
 	if err := d.deployCompose(deployCtx, prov, project, dep); err != nil {
 		d.failDeploy(project, dep, prov, err)
@@ -321,8 +358,10 @@ func sanitizeImageTag(value string) string {
 }
 
 // cloudInit renders the user-data of one preview VM. pubKey is the public half
-// of that environment's own keypair.
-func (d *Deployer) cloudInit(vmName, pubKey string) (string, string, error) {
+// of that environment's own keypair. agent is non-nil when the project deploys
+// through the in-VM agent, which then also pulls its binary from the control
+// plane and runs as a systemd unit.
+func (d *Deployer) cloudInit(vmName, pubKey string, agent *agentInstall) (string, string, error) {
 	userData := fmt.Sprintf(`#cloud-config
 hostname: %s
 users:
@@ -342,6 +381,7 @@ write_files:
     permissions: '0600'
     content: |
       %s
+%s
 bootcmd:
   # A cloned image carries the machine-id of the image it was built from, so
   # every clone presents the same DHCP DUID and they fight over one lease.
@@ -359,7 +399,8 @@ packages:
   - docker-compose-v2
 runcmd:
   - systemctl enable --now docker
-`, vmName, pubKey, pubKey, aptMirrorBlock(d.Cfg.APTMirror))
+%s
+`, vmName, pubKey, pubKey, agent.writeFiles(), aptMirrorBlock(d.Cfg.APTMirror), agent.runCmd())
 	metaData := fmt.Sprintf("instance-id: %s\nlocal-hostname: %s\n", vmName, vmName)
 	return userData, metaData, nil
 }

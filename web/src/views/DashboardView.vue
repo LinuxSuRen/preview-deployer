@@ -104,6 +104,9 @@ async function runAction(command: string, row: Deployment): Promise<void> {
     case 'key':
       await downloadKey(row)
       break
+    case 'agent':
+      if (row.vm_ip) window.open(`http://${row.vm_ip}:8099`, '_blank', 'noreferrer')
+      break
     case 'destroy':
       await destroy(row)
       break
@@ -282,6 +285,7 @@ onMounted(load)
                 <el-dropdown-menu>
                   <el-dropdown-item command="redeploy" :disabled="!canRedeploy(row)">重新部署</el-dropdown-item>
                   <el-dropdown-item command="key" :disabled="!row.has_key">下载密钥</el-dropdown-item>
+                  <el-dropdown-item command="agent" :disabled="!row.agent_phase || !row.vm_ip">Agent 状态页</el-dropdown-item>
                   <el-dropdown-item command="destroy" :disabled="row.status === 'destroyed'" divided>销毁</el-dropdown-item>
                 </el-dropdown-menu>
               </template>

@@ -3,6 +3,7 @@ package service
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"os"
@@ -53,4 +54,14 @@ func RemoveVMKey(path string) {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		logger.Warn("remove vm key failed", "path", path, "err", err)
 	}
+}
+
+// GenerateAgentToken creates the per-environment secret the in-VM agent uses to
+// authenticate against the control plane.
+func GenerateAgentToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }

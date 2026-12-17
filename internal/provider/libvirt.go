@@ -93,6 +93,13 @@ func (l *Libvirt) Create(ctx context.Context, spec VMSpec) (*VM, error) {
 		return nil, fmt.Errorf("virt-install: %w: %s", err, out)
 	}
 
+	if spec.SkipSSHWait {
+		ip, err := waitForLeaseOnly(ctx, host, spec.Network, spec.Name)
+		if err != nil {
+			return nil, err
+		}
+		return &VM{Name: spec.Name, IP: ip}, nil
+	}
 	vmKey := spec.SSHKeyPath
 	if vmKey == "" {
 		vmKey = l.KeyPath
@@ -185,6 +192,25 @@ func waitForVM(ctx context.Context, host *sshx.Client, network, name, user, keyP
 		time.Sleep(5 * time.Second)
 	}
 	return "", fmt.Errorf("VM %s did not accept SSH in time (last address %q)", name, lastIP)
+}
+
+// waitForLeaseOnly waits until the VM has a DHCP lease, without probing SSH.
+func waitForLeaseOnly(ctx context.Context, host *sshx.Client, network, name string) (string, error) {
+	deadline := time.Now().Add(5 * time.Minute)
+	last := ""
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		default:
+		}
+		if ip := leaseIPFor(host, network, name); ip != "" {
+			return ip, nil
+		}
+		_ = last
+		time.Sleep(3 * time.Second)
+	}
+	return "", fmt.Errorf("VM %s did not obtain a DHCP lease in time", name)
 }
 
 // leaseIPFor returns the DHCP address bound to the MAC of the given domain.

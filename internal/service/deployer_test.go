@@ -57,7 +57,7 @@ func TestAptMirrorBlock(t *testing.T) {
 func TestCloudInitUsesEnvironmentKeyAndRebuildsIdentity(t *testing.T) {
 	d := &Deployer{Cfg: &config.Config{}}
 	pub := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITESTKEY preview-deployer"
-	userData, metaData, err := d.cloudInit("demo-pr-7", pub)
+	userData, metaData, err := d.cloudInit("demo-pr-7", pub, nil)
 	if err != nil {
 		t.Fatalf("cloudInit: %v", err)
 	}

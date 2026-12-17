@@ -1,0 +1,256 @@
+package service
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/LinuxSuRen/preview-deployer/internal/logger"
+	"github.com/LinuxSuRen/preview-deployer/internal/model"
+	"github.com/LinuxSuRen/preview-deployer/internal/provider"
+)
+
+// DesiredState is the state an in-VM agent converges to. The control plane never
+// reaches into the VM when a project deploys this way: the agent polls, applies
+// and reports back.
+type DesiredState struct {
+	Action   string            `json:"action"` // apply | remove
+	Revision int               `json:"revision"`
+	Compose  string            `json:"compose,omitempty"`
+	Env      map[string]string `json:"env,omitempty"`
+	Port     int               `json:"port"`
+	Health   string            `json:"health_path"`
+	Registry *RegistryAuth     `json:"registry,omitempty"`
+	Ref      string            `json:"ref,omitempty"`
+}
+
+// RegistryAuth lets the agent log in to a private registry before pulling.
+type RegistryAuth struct {
+	Host     string `json:"host"`
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+// AgentReport is one status report from an in-VM agent.
+type AgentReport struct {
+	Revision int    `json:"revision"`
+	Phase    string `json:"phase"` // applying | healthy | failed | removed
+	Message  string `json:"message"`
+	// IP is the address the VM currently holds. It is authoritative: rebuilding
+	// the machine identity moves the VM to a new DHCP lease.
+	IP string `json:"ip"`
+}
+
+// DesiredState renders what the agent of a deployment should converge to.
+func (d *Deployer) DesiredState(project *model.Project, dep *model.Deployment) (*DesiredState, error) {
+	if dep.Status == model.StatusDestroyed || dep.Status == model.StatusDestroying {
+		return &DesiredState{Action: "remove", Revision: dep.AgentRevision}, nil
+	}
+	content, label, err := d.composeFile(project, dep)
+	if err != nil {
+		return nil, err
+	}
+	state := &DesiredState{
+		Action:   "apply",
+		Revision: dep.AgentRevision,
+		Compose:  string(content),
+		Env:      map[string]string{},
+		Port:     project.PreviewPort,
+		Health:   project.HealthPath,
+		Ref:      label,
+	}
+	if state.Port == 0 {
+		state.Port = 8080
+	}
+	if state.Health == "" {
+		state.Health = "/healthz"
+	}
+	for _, kv := range composeEnv(project, dep) {
+		if key, value, ok := strings.Cut(kv, "="); ok {
+			state.Env[key] = value
+		}
+	}
+	if project.RegistryHost != "" && project.RegistryUser != "" && project.RegistryPassword != "" {
+		password, err := OpenSecret(d.Cfg.JWTSecret, project.RegistryPassword)
+		if err != nil {
+			return nil, fmt.Errorf("解密镜像仓库凭据失败: %w", err)
+		}
+		state.Registry = &RegistryAuth{Host: project.RegistryHost, User: project.RegistryUser, Password: password}
+	}
+	return state, nil
+}
+
+// RepublishAgent re-applies the current desired state in place. It is what a
+// manual redeploy means in agent mode: the VM already runs the agent, so there is
+// nothing to recreate, only a new revision to converge to.
+func (d *Deployer) RepublishAgent(project *model.Project, dep *model.Deployment, ev PREvent) {
+	dep.Status = model.StatusDeploying
+	dep.AgentPhase = "published"
+	dep.AgentMessage = ""
+	d.PublishDesired(dep, dep.AgentToken)
+	d.DB.Save(dep)
+	d.Events.Emit(EventRedeploy, &project.ID, &dep.ID, "重新下发期望状态（原地重部署）",
+		map[string]any{"revision": dep.AgentRevision, "ref": dep.RefKey})
+	go d.watchAgent(project, dep.ID, dep.AgentRevision)
+	logger.Info("agent redeploy published in place", "deployment", dep.ID, "revision", dep.AgentRevision)
+}
+
+// PublishDesired gives an agent deployed environment a fresh revision the agent
+// will pick up on its next poll.
+func (d *Deployer) PublishDesired(dep *model.Deployment, token string) {
+	dep.AgentToken = token
+	dep.AgentRevision++
+	dep.AgentPhase = "pending"
+	dep.AgentMessage = ""
+	d.DB.Save(dep)
+}
+
+// ApplyAgentReport folds an agent status report into the deployment lifecycle.
+// The agent owns the convergence; this only records the outcome and finishes the
+// PR side effects (comment, events).
+func (d *Deployer) ApplyAgentReport(project *model.Project, dep *model.Deployment, report AgentReport) {
+	now := time.Now()
+	dep.AgentSeenAt = &now
+	dep.AgentApplied = report.Revision
+	dep.AgentPhase = report.Phase
+	dep.AgentMessage = truncate(report.Message, 500)
+	if report.IP != "" && report.IP != dep.VMIP {
+		logger.Info("agent reported its address", "deployment", dep.ID, "old", dep.VMIP, "new", report.IP)
+		dep.VMIP = report.IP
+		// A moved address invalidates the URL derived from the old one.
+		dep.HealthURL = ""
+	}
+	d.DB.Save(dep)
+
+	switch report.Phase {
+	case "applying":
+		if dep.Status != model.StatusDeploying {
+			dep.Status = model.StatusDeploying
+			d.DB.Save(dep)
+			d.Events.Emit(EventDeployStarted, &project.ID, &dep.ID, "agent 正在应用期望状态",
+				map[string]any{"revision": report.Revision})
+		}
+	case "healthy":
+		if dep.Status != model.StatusHealthy {
+			d.markHealthy(project, dep)
+		}
+	case "failed":
+		if dep.Status != model.StatusFailed {
+			prov, _ := d.providerForProject(project)
+			d.failDeploy(project, dep, prov, errors.New("agent 上报失败: "+report.Message))
+		}
+	}
+}
+
+// markHealthy finishes a successful deployment: it records the URL, emits the
+// event and comments on the pull request.
+func (d *Deployer) markHealthy(project *model.Project, dep *model.Deployment) {
+	port := project.PreviewPort
+	if port == 0 {
+		port = 8080
+	}
+	path := project.HealthPath
+	if path == "" {
+		path = "/healthz"
+	}
+	if dep.HealthURL == "" {
+		dep.HealthURL = fmt.Sprintf("http://%s:%d%s", dep.VMIP, port, path)
+	}
+	dep.Status = model.StatusHealthy
+	dep.Error = ""
+	d.DB.Save(dep)
+	d.Events.Emit(EventDeployOK, &project.ID, &dep.ID, "预览环境部署成功",
+		map[string]any{"vm": dep.VMName, "ip": dep.VMIP, "tag": dep.ImageRef, "health": dep.HealthURL, "mode": "agent"})
+	d.comment(project, dep, readyCommentBody(dep))
+}
+
+// providerForProject builds the provider of a project, used where no Apply call
+// frame is available (for example when an agent reports a failure).
+func (d *Deployer) providerForProject(project *model.Project) (provider.Provider, error) {
+	var target model.Target
+	if err := d.DB.First(&target, project.TargetID).Error; err != nil {
+		return nil, err
+	}
+	return providerFor(target, d.Cfg.SSHKeyPath)
+}
+
+// watchAgent fails a deployment whose agent never reports back.
+func (d *Deployer) watchAgent(project *model.Project, depID uint, revision int) {
+	deadline := time.Now().Add(d.Cfg.HealthTimeout)
+	for time.Now().Before(deadline) {
+		time.Sleep(5 * time.Second)
+		var dep model.Deployment
+		if err := d.DB.First(&dep, depID).Error; err != nil {
+			return
+		}
+		switch dep.Status {
+		case model.StatusHealthy, model.StatusFailed, model.StatusDestroyed:
+			return
+		}
+		if dep.AgentApplied >= revision && dep.AgentPhase == "failed" {
+			return
+		}
+	}
+	var dep model.Deployment
+	if err := d.DB.First(&dep, depID).Error; err != nil || dep.Status != model.StatusDeploying {
+		return
+	}
+	logger.Warn("agent did not report in time", "deployment", depID, "revision", revision)
+	prov, _ := d.providerForProject(project)
+	d.failDeploy(project, &dep, prov, errors.New("agent 未在预期时间内完成部署（检查虚拟机内 preview-agent 服务与网络）"))
+}
+
+// agentInstall is what cloud-init needs to install the agent in one VM.
+type agentInstall struct {
+	ServerURL string
+	Token     string
+	VMName    string
+}
+
+// writeFiles renders the extra write_files entries for the agent.
+func (a *agentInstall) writeFiles() string {
+	if a == nil {
+		return ""
+	}
+	return fmt.Sprintf(`  - path: /etc/preview-agent/env
+    owner: root:root
+    permissions: '0600'
+    content: |
+      PREVIEW_SERVER=%s
+      PREVIEW_AGENT_ID=%s
+      PREVIEW_AGENT_TOKEN=%s
+      PREVIEW_WEB=:8099
+  - path: /etc/systemd/system/preview-agent.service
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Preview Deployer agent
+      After=network-online.target docker.service
+      Wants=network-online.target
+
+      [Service]
+      EnvironmentFile=/etc/preview-agent/env
+      ExecStart=/usr/local/bin/preview-agent
+      User=preview
+      Restart=always
+      RestartSec=5
+
+      [Install]
+      WantedBy=multi-user.target
+`, a.ServerURL, a.VMName, a.Token)
+}
+
+// runCmd renders the extra runcmd entries for the agent. The binary comes from
+// the control plane so the base image stays generic.
+func (a *agentInstall) runCmd() string {
+	if a == nil {
+		return ""
+	}
+	return fmt.Sprintf(`  - install -d -o preview -g preview /opt/preview
+  - curl -fsSL -m 120 '%s/api/v1/agent/binary' -o /usr/local/bin/preview-agent && chmod 0755 /usr/local/bin/preview-agent
+  - systemctl daemon-reload
+  - systemctl enable --now preview-agent
+`, a.ServerURL)
+}
