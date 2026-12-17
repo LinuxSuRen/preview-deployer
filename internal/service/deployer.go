@@ -759,6 +759,13 @@ func (d *Deployer) failDeploy(project *model.Project, dep *model.Deployment, pro
 // fail records a failed deployment. When the operator enabled reclaim-on-failure
 // the VM and its key are recycled here, otherwise they stay for debugging.
 func (d *Deployer) fail(project *model.Project, dep *model.Deployment, prov provider.Provider, err error) {
+	// A deployment that was already closed (rebuilt, destroyed, project removed)
+	// must stay closed: a late failure from the old goroutine would otherwise
+	// resurrect it.
+	if dep.Status == model.StatusDestroyed || dep.DestroyedAt != nil {
+		logger.Warn("ignoring failure of a closed deployment", "deployment", dep.ID, "err", err)
+		return
+	}
 	if dep.VMIP != "" {
 		dep.VMStatus = model.VMStatusRunning
 	} else {

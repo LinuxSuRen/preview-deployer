@@ -147,6 +147,37 @@ func (d *Deployer) SourceArchive(project *model.Project, dep *model.Deployment) 
 	return d.sourceArchive(project, dep)
 }
 
+// Rebuild tears the machine down and starts a fresh deployment. It is available
+// whenever the environment still owns a machine, including while a deployment is
+// running or stuck: the old record is closed first so the new Apply starts from a
+// clean slate instead of queueing behind the stuck one.
+func (d *Deployer) Rebuild(ctx context.Context, project *model.Project, dep *model.Deployment, ev PREvent) {
+	if prov, err := d.providerForProject(project); err == nil && dep.VMName != "" {
+		if err := prov.Destroy(ctx, dep.VMName); err != nil {
+			logger.Warn("rebuild: destroy VM failed", "vm", dep.VMName, "err", err)
+		}
+	} else if err != nil {
+		logger.Warn("rebuild: provider unavailable", "project", project.ID, "err", err)
+	}
+	RemoveVMKey(dep.SSHKeyPath)
+	now := time.Now()
+	dep.Status = model.StatusDestroyed
+	dep.VMStatus = model.VMStatusDestroyed
+	dep.AppStatus = model.AppStatusRemoved
+	dep.DestroyedAt = &now
+	dep.SSHKeyPath = ""
+	dep.VMIP = ""
+	dep.HealthURL = ""
+	dep.AppURL = ""
+	dep.AgentToken = ""
+	d.DB.Save(dep)
+	d.Events.Emit(EventRedeploy, &project.ID, &dep.ID, "重建虚拟机", map[string]any{"ref": dep.RefKey})
+
+	ev.Force = true
+	ev.Rebuild = true
+	go d.Apply(context.Background(), project, ev)
+}
+
 // shouldReapplyInPlace reports whether an agent environment can take a new
 // desired state without recreating the VM: the machine is up, it was provisioned
 // with the agent, and the operator did not ask for a clean rebuild.

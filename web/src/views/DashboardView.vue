@@ -119,9 +119,20 @@ function changePageSize(value: number): void {
   load()
 }
 
-// canRedeploy hides the action while a deployment is already running.
+// vmExists reports whether the environment still owns a machine.
+function vmExists(row: Deployment): boolean {
+  const state = vmState(row)
+  return state === 'running' || state === 'creating' || state === 'failed'
+}
+
+// 重新部署 waits for the current deployment to finish; 重建虚拟机 does not: it is
+// the way out of a deployment that is stuck, so it only needs a machine.
 function canRedeploy(row: Deployment): boolean {
-  return row.status !== 'destroyed' && !['provisioning', 'deploying', 'destroying'].includes(row.status)
+  return vmExists(row) && !['provisioning', 'deploying', 'destroying'].includes(row.status)
+}
+
+function canRebuild(row: Deployment): boolean {
+  return vmExists(row)
 }
 
 // redeploy reuses the VM when the environment runs the agent; rebuild always
@@ -418,7 +429,7 @@ onUnmounted(() => {
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="redeploy" :disabled="!canRedeploy(row)">重新部署</el-dropdown-item>
-                  <el-dropdown-item command="rebuild" :disabled="!canRedeploy(row)">重建虚拟机</el-dropdown-item>
+                  <el-dropdown-item command="rebuild" :disabled="!canRebuild(row)">重建虚拟机</el-dropdown-item>
                   <el-dropdown-item command="key" :disabled="!row.has_key">下载密钥</el-dropdown-item>
                   <el-dropdown-item command="agent" :disabled="!row.agent_phase || !row.vm_ip">Agent 状态页</el-dropdown-item>
                   <el-dropdown-item command="destroy" :disabled="row.status === 'destroyed'" divided>销毁</el-dropdown-item>

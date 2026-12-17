@@ -181,10 +181,16 @@ func (h *Handler) RedeployDeployment(c *gin.Context) {
 		fail(c, http.StatusConflict, "destroyed", "环境已销毁，无法重新部署")
 		return
 	}
-	switch dep.Status {
-	case model.StatusProvisioning, model.StatusDeploying, model.StatusDestroying:
-		fail(c, http.StatusConflict, "in_flight", "部署正在进行中，请稍后再试")
-		return
+	rebuild := c.Query("rebuild") != ""
+	// A rebuild is always allowed while the environment still owns a machine: it
+	// is the way out of a deployment that is running or stuck. A plain redeploy
+	// still waits for the in-flight deployment to finish.
+	if !rebuild {
+		switch dep.Status {
+		case model.StatusProvisioning, model.StatusDeploying, model.StatusDestroying:
+			fail(c, http.StatusConflict, "in_flight", "部署正在进行中，请稍后再试")
+			return
+		}
 	}
 	var project model.Project
 	if err := h.DB.First(&project, dep.ProjectID).Error; err != nil {
@@ -194,10 +200,14 @@ func (h *Handler) RedeployDeployment(c *gin.Context) {
 	ev := service.PREvent{
 		Action: "redeploy", Number: dep.PRNumber, HeadSHA: dep.HeadSHA,
 		HeadRef: dep.HeadRef, HeadRepo: dep.HeadRepo, Branch: dep.Branch,
-		Force: true, Rebuild: c.Query("rebuild") != "", RepoFullName: project.RepoFullName,
+		Force: true, Rebuild: rebuild, RepoFullName: project.RepoFullName,
 	}
 	h.Events.Emit(service.EventRedeploy, &project.ID, &dep.ID, "收到手动重新部署请求",
-		map[string]any{"ref": dep.RefKey, "sha": dep.HeadSHA})
-	go h.Deployer.Apply(backgroundContext(), &project, ev)
+		map[string]any{"ref": dep.RefKey, "sha": dep.HeadSHA, "rebuild": rebuild})
+	if rebuild {
+		h.Deployer.Rebuild(backgroundContext(), &project, &dep, ev)
+	} else {
+		go h.Deployer.Apply(backgroundContext(), &project, ev)
+	}
 	c.JSON(http.StatusAccepted, gin.H{"data": gin.H{"accepted": true}})
 }
