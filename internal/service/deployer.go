@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strconv"
@@ -318,6 +319,37 @@ func composeEnv(project *model.Project, dep *model.Deployment) []string {
 	return env
 }
 
+// deliverSource copies the compose file's directory (sub directories included)
+// into the VM, so relative bind mounts and build contexts resolve there.
+func (d *Deployer) deliverSource(conn provider.SSHConn, project *model.Project, dep *model.Deployment) error {
+	raw, err := d.sourceArchive(project, dep)
+	if err != nil {
+		return fmt.Errorf("投递源码目录: %w", err)
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	cmd := "cd /opt/preview && base64 -d > source.tar.gz && tar -xzf source.tar.gz && rm -f source.tar.gz"
+	if _, err := conn.RunInput(cmd, base64.StdEncoding.EncodeToString(raw)); err != nil {
+		return fmt.Errorf("解压源码目录: %w", err)
+	}
+	return nil
+}
+
+// sourceArchive renders the archive of the compose file's directory for a
+// deployment. An empty result means the directory has nothing to deliver.
+func (d *Deployer) sourceArchive(project *model.Project, dep *model.Deployment) ([]byte, error) {
+	repo := composeRepo(project, dep)
+	ref := dep.HeadSHA
+	if ref == "" {
+		ref = dep.HeadRef
+	}
+	if repo == "" || ref == "" {
+		return nil, nil
+	}
+	return d.GitHub.sourceArchive(repo, ref, composeDir(project))
+}
+
 // registryLogin signs the VM in to the project registry, if credentials are
 // configured. The password is passed on stdin so it never appears in a process
 // list or the compose file.
@@ -570,6 +602,9 @@ func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, pr
 	// visible to anyone debugging the VM.
 	if err := conn.WriteFile("/opt/preview/.env", strings.Join(composeEnv(project, dep), "\n")+"\n"); err != nil {
 		return fmt.Errorf("upload compose env: %w", err)
+	}
+	if err := d.deliverSource(conn, project, dep); err != nil {
+		return err
 	}
 	if err := d.registryLogin(project, conn); err != nil {
 		return err

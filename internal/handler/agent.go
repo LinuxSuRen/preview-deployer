@@ -73,6 +73,27 @@ func (h *Handler) AgentStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
 }
 
+// AgentSource streams the compose file's directory to the agent so relative bind
+// mounts and build contexts exist inside the VM.
+func (h *Handler) AgentSource(c *gin.Context) {
+	dep := h.agentDeployment(c)
+	if dep == nil {
+		return
+	}
+	var project model.Project
+	if err := h.DB.First(&project, dep.ProjectID).Error; err != nil {
+		fail(c, http.StatusNotFound, "not_found", "项目不存在")
+		return
+	}
+	raw, err := h.Deployer.SourceArchive(&project, dep)
+	if err != nil {
+		fail(c, http.StatusBadGateway, "source_failed", "源码目录获取失败")
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.Data(http.StatusOK, "application/gzip", raw)
+}
+
 // AgentBinary serves the agent executable. cloud-init downloads it, so the base
 // image does not have to carry a copy.
 func (h *Handler) AgentBinary(c *gin.Context) {

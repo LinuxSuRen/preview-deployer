@@ -43,6 +43,8 @@ type DesiredState struct {
 	Ref      string            `json:"ref"`
 	Registry *RegistryAuth     `json:"registry"`
 	Proxy    *ProxyConfig      `json:"proxy,omitempty"`
+	// SourceURL streams the compose file's directory from the control plane.
+	SourceURL string `json:"source_url,omitempty"`
 	// Fingerprint changes whenever what should run changes, including project
 	// settings such as registry credentials that are not part of a commit.
 	Fingerprint string `json:"fingerprint"`
@@ -192,6 +194,11 @@ func (a *Agent) apply(ctx context.Context, desired *DesiredState) error {
 	if err := os.WriteFile(filepath.Join(a.cfg.WorkDir, ".env"), env.Bytes(), 0o644); err != nil {
 		return a.fail(ctx, desired, "写入 .env 失败: "+err.Error())
 	}
+	if desired.SourceURL != "" {
+		if err := a.deliverSource(ctx, desired.SourceURL); err != nil {
+			return a.fail(ctx, desired, "投递源码目录失败: "+err.Error())
+		}
+	}
 	if desired.Registry != nil && desired.Registry.Host != "" {
 		login := exec.CommandContext(ctx, "docker", "login", desired.Registry.Host,
 			"--username", desired.Registry.User, "--password-stdin")
@@ -211,6 +218,44 @@ func (a *Agent) apply(ctx context.Context, desired *DesiredState) error {
 	}
 	a.markApplied(desired.Revision, "healthy", "应用已就绪")
 	return a.report(ctx, desired.Revision, "healthy", "应用已就绪")
+}
+
+// deliverSource downloads the compose file's directory from the control plane
+// (the VM has no repository credentials) and unpacks it next to the compose file.
+func (a *Agent) deliverSource(ctx context.Context, url string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Agent-Token", a.cfg.Token)
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, trim(string(body)))
+	}
+	target := filepath.Join(a.cfg.WorkDir, "source.tar.gz")
+	file, err := os.Create(target)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(file, resp.Body); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "tar", "-xzf", "source.tar.gz")
+	cmd.Dir = a.cfg.WorkDir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("解压失败: %v: %s", err, trim(string(out)))
+	}
+	_ = os.Remove(target)
+	return nil
 }
 
 // waitHealthy polls the service from inside the VM, which keeps the health check

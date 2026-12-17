@@ -36,6 +36,7 @@ func NewRouter(h *Handler, cfg *config.Config) *gin.Engine {
 	api.GET("/deployments/stream", h.DeploymentStream)
 	api.GET("/agents/:id/desired", h.AgentDesired)
 	api.POST("/agents/:id/status", h.AgentStatus)
+	api.GET("/agents/:id/source", h.AgentSource)
 
 	authed := api.Group("", auth.RequireAuth())
 	authed.GET("/auth/me", h.Me)

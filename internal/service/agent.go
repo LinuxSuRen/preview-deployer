@@ -27,7 +27,10 @@ type DesiredState struct {
 	Health   string            `json:"health_path"`
 	Registry *RegistryAuth     `json:"registry,omitempty"`
 	Proxy    *ProxyConfig      `json:"proxy,omitempty"`
-	Ref      string            `json:"ref,omitempty"`
+	// SourceURL points at the control plane endpoint that streams the compose
+	// file's directory (configs, build contexts) for this deployment.
+	SourceURL string `json:"source_url,omitempty"`
+	Ref       string `json:"ref,omitempty"`
 	// Fingerprint summarises everything the agent applies. The agent re-applies
 	// when it changes, even if the revision did not (registry credentials are
 	// project settings, not commits).
@@ -87,6 +90,9 @@ func (d *Deployer) DesiredState(project *model.Project, dep *model.Deployment) (
 			state.Env[key] = value
 		}
 	}
+	if project.DeployMode == model.DeployModeAgent && d.Cfg.AgentServerURL != "" && dep.VMName != "" {
+		state.SourceURL = fmt.Sprintf("%s/api/v1/agents/%s/source", d.Cfg.AgentServerURL, dep.VMName)
+	}
 	if proxyEnabled(project) {
 		state.Proxy = &ProxyConfig{HTTP: strings.TrimSpace(project.HTTPProxy), NoProxy: strings.TrimSpace(project.NoProxy)}
 	}
@@ -134,6 +140,11 @@ func desiredFingerprint(state *DesiredState) string {
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:8])
+}
+
+// SourceArchive exposes the compose directory archive to the agent endpoint.
+func (d *Deployer) SourceArchive(project *model.Project, dep *model.Deployment) ([]byte, error) {
+	return d.sourceArchive(project, dep)
 }
 
 // shouldReapplyInPlace reports whether an agent environment can take a new
