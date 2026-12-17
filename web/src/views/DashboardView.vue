@@ -256,6 +256,9 @@ onMounted(load)
     </div>
     <div class="block">
       <el-table :data="rows" v-loading="loading" row-key="id" empty-text="还没有预览环境">
+        <el-table-column prop="id" label="ID" width="80">
+          <template #default="{ row }"><span class="mono">{{ row.id }}</span></template>
+        </el-table-column>
         <el-table-column label="来源" width="180">
           <template #default="{ row }">
             <template v-if="row.source === 'branch'">
