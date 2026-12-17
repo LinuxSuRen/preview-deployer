@@ -36,7 +36,32 @@ type cachedArchive struct {
 var (
 	sourceCacheMu sync.Mutex
 	sourceCache   = map[string]cachedArchive{}
+
+	// sourceFlight deduplicates concurrent downloads of the same tree: the
+	// deployment warm-up and the agent request usually race for the same commit.
+	sourceFlightMu sync.Mutex
+	sourceFlight   = map[string]chan struct{}{}
 )
+
+// sourceError classifies a failed archive download so the agent (and the UI) can
+// tell "try again later" from "this will never work".
+type sourceError struct {
+	reason    string
+	transient bool
+	err       error
+}
+
+func (e *sourceError) Error() string { return e.reason + ": " + e.err.Error() }
+func (e *sourceError) Unwrap() error { return e.err }
+
+// SourceErrorReason renders a short, human readable reason for the agent.
+func SourceErrorReason(err error) (string, bool) {
+	var se *sourceError
+	if errors.As(err, &se) {
+		return se.reason, se.transient
+	}
+	return "源码包下载失败", true
+}
 
 func cachedSource(key string) ([]byte, bool) {
 	sourceCacheMu.Lock()
@@ -72,6 +97,47 @@ func (g *GitHub) sourceArchive(repo, ref, prefix string) ([]byte, error) {
 	if raw, ok := cachedSource(key); ok {
 		return raw, nil
 	}
+	sourceFlightMu.Lock()
+	if ch, running := sourceFlight[key]; running {
+		sourceFlightMu.Unlock()
+		<-ch
+		if raw, ok := cachedSource(key); ok {
+			return raw, nil
+		}
+		return g.downloadSource(key, repo, ref, prefix)
+	}
+	ch := make(chan struct{})
+	sourceFlight[key] = ch
+	sourceFlightMu.Unlock()
+	defer func() {
+		sourceFlightMu.Lock()
+		delete(sourceFlight, key)
+		sourceFlightMu.Unlock()
+		close(ch)
+	}()
+	return g.downloadSource(key, repo, ref, prefix)
+}
+
+// downloadSource fetches the tarball with one retry on a transient failure: the
+// link to GitHub is the flaky part, not the request itself.
+func (g *GitHub) downloadSource(key, repo, ref, prefix string) ([]byte, error) {
+	raw, err := g.fetchSource(repo, ref, prefix)
+	if err != nil {
+		var se *sourceError
+		if errors.As(err, &se) && se.transient {
+			time.Sleep(3 * time.Second)
+			raw, err = g.fetchSource(repo, ref, prefix)
+		}
+	}
+	if err != nil {
+		logger.Warn("source archive failed", "repo", repo, "ref", ref, "prefix", prefix, "err", err)
+		return nil, err
+	}
+	storeSource(key, raw)
+	return raw, nil
+}
+
+func (g *GitHub) fetchSource(repo, ref, prefix string) ([]byte, error) {
 	url := fmt.Sprintf("%s/repos/%s/tarball/%s", g.BaseURL, repo, ref)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -80,24 +146,29 @@ func (g *GitHub) sourceArchive(repo, ref, prefix string) ([]byte, error) {
 	if g.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+g.Token)
 	}
-	client := &http.Client{Timeout: 5 * time.Minute}
+	client := &http.Client{Timeout: 10 * time.Minute, Transport: outboundTransport}
 	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, &sourceError{reason: "源码包下载超时或网络不可达", transient: true, err: err}
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return nil, &sourceError{reason: "仓库或提交不存在（检查 ref 与访问权限）", transient: false,
+			err: fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))}
+	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("下载源码包失败: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return nil, &sourceError{reason: fmt.Sprintf("GitHub 返回 HTTP %d", resp.StatusCode), transient: resp.StatusCode >= 500,
+			err: fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))}
 	}
 	raw, err := extractSubtree(io.LimitReader(resp.Body, maxSourceBytes), prefix)
 	if err != nil {
-		return nil, err
+		return nil, &sourceError{reason: "源码包解析失败（可能超过 64MB 上限）", transient: false, err: err}
 	}
 	logger.Info("source archive prepared", "repo", repo, "ref", ref, "prefix", prefix,
 		"bytes", len(raw), "took", time.Since(started).Round(time.Millisecond).String())
-	storeSource(key, raw)
 	return raw, nil
 }
 

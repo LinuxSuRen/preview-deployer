@@ -18,6 +18,11 @@ const poll = reactive({
   imageCacheEnabled: false,
   imageCacheAddr: '',
   imageCacheStatus: '',
+  outboundProxy: '',
+  outboundProxySet: false,
+  outboundNoProxy: '',
+  proxyTesting: false,
+  proxyResult: '',
 })
 
 const imageCacheText = (status: string): string =>
@@ -35,8 +40,36 @@ async function loadPoll(): Promise<void> {
     poll.imageCacheEnabled = st.image_cache_enabled
     poll.imageCacheAddr = st.image_cache_mirror || st.image_cache_addr
     poll.imageCacheStatus = st.image_cache_status
+    poll.outboundProxySet = st.outbound_proxy_set
+    poll.outboundNoProxy = st.outbound_no_proxy
+    poll.outboundProxy = st.outbound_proxy
   } catch (err) {
     ElMessage.error(err instanceof ApiError ? err.message : '加载轮询设置失败')
+  }
+}
+
+async function saveOutboundProxy(): Promise<void> {
+  try {
+    await api.saveOutboundProxy(poll.outboundProxy.trim(), poll.outboundNoProxy.trim())
+    ElMessage.success('出站代理已保存并立即生效')
+    poll.proxyResult = ''
+    await loadPoll()
+  } catch (err) {
+    ElMessage.error(err instanceof ApiError ? err.message : '保存出站代理失败')
+  }
+}
+
+async function testOutboundProxy(): Promise<void> {
+  poll.proxyTesting = true
+  try {
+    const res = await api.testOutboundProxy()
+    poll.proxyResult = res.ok
+      ? `连接成功（HTTP ${res.status}，${res.ms}ms）`
+      : `连接失败${res.status ? `（HTTP ${res.status}）` : ''}：${res.error ?? ''}`
+  } catch (err) {
+    poll.proxyResult = err instanceof ApiError ? err.message : '测试失败'
+  } finally {
+    poll.proxyTesting = false
   }
 }
 
@@ -137,6 +170,29 @@ onMounted(load)
         状态：{{ poll.enabled ? '已启用' : '已关闭' }}
         <span v-if="poll.lastRun">，最近执行 {{ poll.lastRun }}</span>
         <span v-if="poll.lastError">，最近错误：{{ poll.lastError }}</span>
+      </p>
+    </div>
+
+    <div class="block">
+      <h3 style="margin-top: 0">控制面出站代理</h3>
+      <p class="muted">
+        只影响**控制面自己**的出网（拉仓库源码包、GitHub API、webhook 回调）。虚拟机内的镜像拉取请用项目里的
+        「HTTP 代理」设置。留空表示直连（或使用进程环境变量里的代理）。
+      </p>
+      <el-form inline>
+        <el-form-item label="代理地址">
+          <el-input v-model="poll.outboundProxy" style="width: 320px" placeholder="http://host:port 或 socks5://host:port" />
+        </el-form-item>
+        <el-form-item label="不走代理">
+          <el-input v-model="poll.outboundNoProxy" style="width: 320px" placeholder="留空使用默认内网段" />
+        </el-form-item>
+        <el-button type="primary" @click="saveOutboundProxy">保存</el-button>
+        <el-button :loading="poll.proxyTesting" @click="testOutboundProxy">测试连接</el-button>
+      </el-form>
+      <p class="muted">
+        状态：{{ poll.outboundProxySet ? '已启用' : '未启用' }}
+        <span v-if="poll.outboundProxy">，当前 {{ poll.outboundProxy }}</span>
+        <span v-if="poll.proxyResult">，{{ poll.proxyResult }}</span>
       </p>
     </div>
 

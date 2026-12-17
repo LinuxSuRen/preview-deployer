@@ -141,6 +141,16 @@ export const api = {
   deleteWebhookEndpoint: (id: number) =>
     request(`/webhook-endpoints/${id}`, { method: 'DELETE' }),
   getSettings: () => request<PollerStatus>('/settings'),
+  saveOutboundProxy: (proxy: string, noProxy: string) =>
+    request<PollerStatus>('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ outbound_proxy: proxy, outbound_no_proxy: noProxy }),
+    }),
+  testOutboundProxy: () =>
+    request<{ ok: boolean; status?: number; ms: number; error?: string }>('/settings/proxy-test', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
   updateSettings: (pollInterval: string, reclaimOnFailure?: boolean, imageCache?: boolean) =>
     request<PollerStatus>('/settings', {
       method: 'PUT',

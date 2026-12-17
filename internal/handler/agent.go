@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/LinuxSuRen/preview-deployer/internal/logger"
 	"github.com/LinuxSuRen/preview-deployer/internal/model"
 	"github.com/LinuxSuRen/preview-deployer/internal/service"
 )
@@ -87,7 +88,13 @@ func (h *Handler) AgentSource(c *gin.Context) {
 	}
 	raw, err := h.Deployer.SourceArchive(&project, dep)
 	if err != nil {
-		fail(c, http.StatusBadGateway, "source_failed", "源码目录获取失败")
+		reason, transient := service.SourceErrorReason(err)
+		logger.Warn("agent source request failed", "deployment", dep.ID, "transient", transient, "err", err)
+		status := http.StatusBadGateway
+		if !transient {
+			status = http.StatusNotFound
+		}
+		fail(c, status, "source_failed", reason)
 		return
 	}
 	c.Header("Cache-Control", "no-store")

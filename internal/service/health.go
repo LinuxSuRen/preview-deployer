@@ -13,7 +13,8 @@ import (
 
 // healthClient is used by the control plane to re-probe an environment. The VMs
 // are on a private network reachable from the host, so no SSH hop is needed.
-var healthClient = &http.Client{Timeout: 8 * time.Second}
+// The VM network is reached directly: the egress proxy is for the internet.
+var healthClient = &http.Client{Timeout: 8 * time.Second, Transport: directTransport}
 
 // HealthURLOf renders the probe address of an environment.
 func HealthURLOf(project *model.Project, dep *model.Deployment) string {
