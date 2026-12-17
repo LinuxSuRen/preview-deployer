@@ -117,3 +117,29 @@ body {
   gap: var(--space-3);
   margin-top: var(--space-3);
 }
+
+.error-cell {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  color: var(--color-text-muted, #94a3b8);
+  text-decoration: underline dotted;
+}
+
+.error-cell:hover {
+  color: var(--color-text, #e2e8f0);
+}
+
+.error-full {
+  margin: 0;
+  max-height: 60vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.6;
+}

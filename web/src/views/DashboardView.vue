@@ -13,6 +13,9 @@ const filterQ = ref('')
 const filterStatus = ref('')
 const filterSource = ref('')
 const live = ref(false)
+const errorDialog = ref(false)
+const errorTitle = ref('')
+const errorText = ref('')
 let stream: EventSource | null = null
 let reloadTimer: number | null = null
 const page = ref(1)
@@ -243,6 +246,21 @@ function closeTerminal(): void {
   fit = null
 }
 
+// oneLine flattens a multi-line error for the table cell; the full text stays
+// available in the dialog.
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+function showError(row: Deployment): void {
+  if (!row.error) {
+    return
+  }
+  errorTitle.value = `部署 #${row.id} · 错误详情`
+  errorText.value = row.error
+  errorDialog.value = true
+}
+
 // reloadSoon collapses bursts of changes (a deploy writes several rows) into one
 // refetch of the current filters and page.
 function reloadSoon(): void {
@@ -364,9 +382,11 @@ onUnmounted(() => {
             <span v-else class="muted">-</span>
           </template>
         </el-table-column>
-        <el-table-column prop="error" label="错误" min-width="200">
+        <el-table-column prop="error" label="错误" min-width="220">
           <template #default="{ row }">
-            <span v-if="row.error" class="muted">{{ row.error }}</span>
+            <a v-if="row.error" class="error-cell" :title="oneLine(row.error)" @click="showError(row)">
+              {{ oneLine(row.error) }}
+            </a>
             <span v-else class="muted">-</span>
           </template>
         </el-table-column>
@@ -410,6 +430,13 @@ onUnmounted(() => {
         />
       </div>
     </div>
+
+    <el-dialog v-model="errorDialog" :title="errorTitle" width="720px">
+      <pre class="error-full">{{ errorText }}</pre>
+      <template #footer>
+        <el-button @click="errorDialog = false">关闭</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog
       v-model="terminalOpen"
