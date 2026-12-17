@@ -133,6 +133,8 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	dep.HeadRef = ev.HeadRef
 	dep.HeadRepo = ev.HeadRepo
 	dep.Status = model.StatusProvisioning
+	dep.VMStatus = model.VMStatusCreating
+	dep.AppStatus = model.AppStatusPending
 	dep.Error = ""
 	if err := d.DB.Save(dep).Error; err != nil {
 		logger.Error("save deployment failed", "err", err)
@@ -189,6 +191,7 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 		return
 	}
 	dep.VMIP = vm.IP
+	dep.VMStatus = model.VMStatusRunning
 	dep.Status = model.StatusDeploying
 	d.DB.Save(dep)
 	d.Events.Emit(EventVMCreated, &project.ID, &dep.ID, "预览虚拟机已创建",
@@ -219,6 +222,8 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	}
 
 	dep.Status = model.StatusHealthy
+	dep.VMStatus = model.VMStatusRunning
+	dep.AppStatus = model.AppStatusHealthy
 	d.DB.Save(dep)
 	d.Events.Emit(EventDeployOK, &project.ID, &dep.ID, "预览环境部署成功",
 		map[string]any{"vm": dep.VMName, "ip": dep.VMIP, "image": dep.ImageRef, "health": dep.HealthURL})
@@ -258,6 +263,8 @@ func (d *Deployer) Destroy(ctx context.Context, project *model.Project, ev PREve
 	dep.SSHKeyPath = ""
 	now := time.Now()
 	dep.Status = model.StatusDestroyed
+	dep.VMStatus = model.VMStatusDestroyed
+	dep.AppStatus = model.AppStatusRemoved
 	dep.DestroyedAt = &now
 	d.DB.Save(dep)
 	d.Events.Emit(EventVMDestroyed, &project.ID, &dep.ID, "预览虚拟机已销毁", map[string]any{"vm": dep.VMName})
@@ -590,6 +597,12 @@ func (d *Deployer) failDeploy(project *model.Project, dep *model.Deployment, pro
 // fail records a failed deployment. When the operator enabled reclaim-on-failure
 // the VM and its key are recycled here, otherwise they stay for debugging.
 func (d *Deployer) fail(project *model.Project, dep *model.Deployment, prov provider.Provider, err error) {
+	if dep.VMIP != "" {
+		dep.VMStatus = model.VMStatusRunning
+	} else {
+		dep.VMStatus = model.VMStatusFailed
+	}
+	dep.AppStatus = model.AppStatusFailed
 	msg := err.Error()
 	if prov != nil && dep.VMName != "" && ReclaimOnFailure(d.DB) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

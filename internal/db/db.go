@@ -47,6 +47,21 @@ func migrateDeploymentRefs(gdb *gorm.DB) error {
 		`UPDATE deployments SET ref_key = 'pr:' || pr_number WHERE ref_key IS NULL OR ref_key = ''`,
 		`DROP INDEX IF EXISTS idx_active`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_active_ref ON deployments(project_id, ref_key) WHERE destroyed_at IS NULL`,
+		// Backfill the separated VM/app statuses for rows written before the split.
+		`UPDATE deployments SET vm_status = CASE
+			WHEN status = 'destroyed' THEN 'destroyed'
+			WHEN status = 'provisioning' THEN 'creating'
+			WHEN status IN ('healthy', 'deploying', 'failed') AND (vm_ip IS NOT NULL AND vm_ip != '') THEN 'running'
+			WHEN status = 'failed' THEN 'failed'
+			ELSE 'none' END
+			WHERE vm_status IS NULL OR vm_status = ''`,
+		`UPDATE deployments SET app_status = CASE
+			WHEN status = 'destroyed' THEN 'removed'
+			WHEN status = 'healthy' THEN 'healthy'
+			WHEN status = 'failed' THEN 'failed'
+			WHEN status IN ('provisioning', 'deploying') THEN 'pending'
+			ELSE 'none' END
+			WHERE app_status IS NULL OR app_status = ''`,
 	}
 	for _, step := range steps {
 		if err := gdb.Exec(step).Error; err != nil {

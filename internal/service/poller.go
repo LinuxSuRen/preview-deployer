@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -121,6 +122,11 @@ func (p *Poller) RunOnce(ctx context.Context) error {
 		p.statusMu.Unlock()
 	}()
 
+	// Recover deployments left in flight by a control plane restart before
+	// deciding anything else: they would otherwise be skipped as "in flight"
+	// forever and the environment would never settle.
+	p.recoverStale(ctx)
+
 	var projects []model.Project
 	if err := p.DB.Where("enabled = ?", true).Find(&projects).Error; err != nil {
 		p.finish(err)
@@ -151,6 +157,31 @@ func (p *Poller) finish(err error) {
 	p.lastRun = time.Now()
 	p.lastErr = msg
 	p.statusMu.Unlock()
+}
+
+// recoverStale fails deployments that have been in an in-flight state far longer
+// than a deploy can legitimately take. They are usually the remains of a control
+// plane restart in the middle of provisioning.
+func (p *Poller) recoverStale(ctx context.Context) {
+	cutoff := time.Now().Add(-(p.Deployer.Cfg.DeployTimeout + 5*time.Minute))
+	var stale []model.Deployment
+	p.DB.Where("destroyed_at IS NULL AND status IN ?",
+		[]string{model.StatusProvisioning, model.StatusDeploying}).Find(&stale)
+	for i := range stale {
+		dep := &stale[i]
+		if dep.UpdatedAt.After(cutoff) {
+			continue
+		}
+		var project model.Project
+		if err := p.DB.First(&project, dep.ProjectID).Error; err != nil {
+			continue
+		}
+		logger.Warn("recovering stale deployment", "deployment", dep.ID,
+			"status", dep.Status, "updated", dep.UpdatedAt.Format(time.RFC3339))
+		prov, _ := p.Deployer.providerForProject(&project)
+		p.Deployer.fail(&project, dep, prov,
+			errors.New("部署中断（控制面重启或超时未完成），请重新部署"))
+	}
 }
 
 // reconcileProject brings one project in line with its open pull requests and

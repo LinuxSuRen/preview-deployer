@@ -126,6 +126,10 @@ func (d *Deployer) ApplyAgentReport(project *model.Project, dep *model.Deploymen
 
 	switch report.Phase {
 	case "applying":
+		dep.AppStatus = model.AppStatusApplying
+		if dep.VMIP != "" {
+			dep.VMStatus = model.VMStatusRunning
+		}
 		if dep.Status != model.StatusDeploying {
 			dep.Status = model.StatusDeploying
 			d.DB.Save(dep)
@@ -133,10 +137,15 @@ func (d *Deployer) ApplyAgentReport(project *model.Project, dep *model.Deploymen
 				map[string]any{"revision": report.Revision})
 		}
 	case "healthy":
+		dep.AppStatus = model.AppStatusHealthy
+		if dep.VMIP != "" {
+			dep.VMStatus = model.VMStatusRunning
+		}
 		if dep.Status != model.StatusHealthy {
 			d.markHealthy(project, dep)
 		}
 	case "failed":
+		dep.AppStatus = model.AppStatusFailed
 		if dep.Status != model.StatusFailed {
 			prov, _ := d.providerForProject(project)
 			d.failDeploy(project, dep, prov, errors.New("agent 上报失败: "+report.Message))
@@ -275,6 +284,8 @@ func (d *Deployer) CleanupProject(ctx context.Context, project *model.Project) {
 		RemoveVMKey(dep.SSHKeyPath)
 		now := time.Now()
 		dep.Status = model.StatusDestroyed
+		dep.VMStatus = model.VMStatusDestroyed
+		dep.AppStatus = model.AppStatusRemoved
 		dep.DestroyedAt = &now
 		dep.SSHKeyPath = ""
 		dep.VMIP = ""

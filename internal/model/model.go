@@ -20,6 +20,25 @@ const (
 	StatusDestroyed    = "destroyed"
 )
 
+// VM lifecycle states.
+const (
+	VMStatusNone      = "none"
+	VMStatusCreating  = "creating"
+	VMStatusRunning   = "running"
+	VMStatusFailed    = "failed"
+	VMStatusDestroyed = "destroyed"
+)
+
+// Application lifecycle states.
+const (
+	AppStatusNone     = "none"
+	AppStatusPending  = "pending"
+	AppStatusApplying = "applying"
+	AppStatusHealthy  = "healthy"
+	AppStatusFailed   = "failed"
+	AppStatusRemoved  = "removed"
+)
+
 // Environment sources.
 const (
 	SourcePR     = "pr"
@@ -124,6 +143,10 @@ type Deployment struct {
 	HeadRepo string `gorm:"size:255" json:"head_repo"`
 	VMName   string `gorm:"size:128" json:"vm_name"`
 	VMIP     string `gorm:"size:64" json:"vm_ip"`
+	// VMStatus follows the machine, AppStatus follows the workload on it. The
+	// overall Status is the operator facing summary of the two.
+	VMStatus  string `gorm:"size:16" json:"vm_status"`
+	AppStatus string `gorm:"size:16" json:"app_status"`
 	// Agent fields drive the in-VM agent when the project deploys that way.
 	// AgentToken authenticates the agent and is never exposed by the API.
 	AgentToken    string     `gorm:"size:64" json:"-"`

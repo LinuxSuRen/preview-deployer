@@ -48,6 +48,8 @@ export interface Deployment {
   repo_full_name: string
   pull_url: string
   has_key: boolean
+  vm_status: string
+  app_status: string
   agent_phase: string
   agent_message: string
   agent_revision: number

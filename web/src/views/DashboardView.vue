@@ -23,20 +23,50 @@ let term: Terminal | null = null
 let fit: FitAddon | null = null
 let socket: WebSocket | null = null
 
-const statusText: Record<string, string> = {
-  pending: '等待中',
-  provisioning: '创建虚拟机',
-  deploying: '部署中',
-  healthy: '运行中',
-  failed: '失败',
-  destroying: '销毁中',
+const vmText: Record<string, string> = {
+  none: '未创建',
+  creating: '创建中',
+  running: '运行中',
+  failed: '创建失败',
   destroyed: '已销毁',
 }
-const statusType: Record<string, string> = {
-  healthy: 'success',
+const vmType: Record<string, string> = {
+  running: 'success',
+  creating: 'warning',
   failed: 'danger',
   destroyed: 'info',
-  destroying: 'warning',
+}
+const appText: Record<string, string> = {
+  none: '未部署',
+  pending: '待部署',
+  applying: '部署中',
+  healthy: '已就绪',
+  failed: '失败',
+  removed: '已移除',
+}
+const appType: Record<string, string> = {
+  healthy: 'success',
+  applying: 'warning',
+  pending: 'warning',
+  failed: 'danger',
+  removed: 'info',
+}
+
+// Older rows have no separated statuses: fall back to the overall one.
+function vmState(row: Deployment): string {
+  if (row.vm_status) return row.vm_status
+  if (row.status === 'provisioning') return 'creating'
+  if (row.status === 'destroyed') return 'destroyed'
+  return row.vm_ip ? 'running' : 'none'
+}
+
+function appState(row: Deployment): string {
+  if (row.app_status) return row.app_status
+  if (row.status === 'destroyed') return 'removed'
+  if (row.status === 'healthy') return 'healthy'
+  if (row.status === 'failed') return 'failed'
+  if (row.status === 'deploying') return 'applying'
+  return 'none'
 }
 
 async function load(): Promise<void> {
@@ -246,9 +276,18 @@ onMounted(load)
             <span class="mono">{{ row.repo_full_name || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="status" label="状态" width="130">
+        <el-table-column label="状态" width="230">
           <template #default="{ row }">
-            <el-tag :type="statusType[row.status] ?? 'info'">{{ statusText[row.status] ?? row.status }}</el-tag>
+            <el-tag size="small" :type="vmType[vmState(row)] ?? 'info'">
+              虚拟机 {{ vmText[vmState(row)] ?? vmState(row) }}
+            </el-tag>
+            <el-tag
+              size="small"
+              style="margin-left: 6px"
+              :type="appType[appState(row)] ?? 'info'"
+            >
+              应用 {{ appText[appState(row)] ?? appState(row) }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="image_ref" label="镜像 Tag" min-width="240">
