@@ -186,7 +186,7 @@ func (h *Handler) RedeployDeployment(c *gin.Context) {
 	ev := service.PREvent{
 		Action: "redeploy", Number: dep.PRNumber, HeadSHA: dep.HeadSHA,
 		HeadRef: dep.HeadRef, HeadRepo: dep.HeadRepo, Branch: dep.Branch,
-		Force: true, RepoFullName: project.RepoFullName,
+		Force: true, Rebuild: c.Query("rebuild") != "", RepoFullName: project.RepoFullName,
 	}
 	h.Events.Emit(service.EventRedeploy, &project.ID, &dep.ID, "收到手动重新部署请求",
 		map[string]any{"ref": dep.RefKey, "sha": dep.HeadSHA})

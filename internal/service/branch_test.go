@@ -127,3 +127,35 @@ func TestComposeEnvPublishesFacts(t *testing.T) {
 		t.Fatalf("registry variable must be absent without credentials:\n%s", plain)
 	}
 }
+
+func TestShouldReapplyInPlace(t *testing.T) {
+	agentProject := &model.Project{DeployMode: model.DeployModeAgent}
+	composeProject := &model.Project{DeployMode: model.DeployModeCompose}
+	ready := &model.Deployment{AgentToken: "tok", VMName: "vm-1", VMIP: "192.0.2.5", Status: model.StatusHealthy}
+
+	cases := []struct {
+		name    string
+		project *model.Project
+		dep     *model.Deployment
+		rebuild bool
+		want    bool
+	}{
+		{"agent env is reused", agentProject, ready, false, true},
+		{"explicit rebuild wins", agentProject, ready, true, false},
+		{"compose env is not reusable", composeProject, ready, false, false},
+		{"env without agent token is not reusable", agentProject,
+			&model.Deployment{VMName: "vm-1", VMIP: "192.0.2.5", Status: model.StatusHealthy}, false, false},
+		{"destroyed env is not reusable", agentProject,
+			&model.Deployment{AgentToken: "tok", VMName: "vm-1", VMIP: "192.0.2.5", Status: model.StatusDestroyed}, false, false},
+		{"env without address is not reusable", agentProject,
+			&model.Deployment{AgentToken: "tok", VMName: "vm-1", Status: model.StatusFailed}, false, false},
+		{"nil deployment", agentProject, nil, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldReapplyInPlace(tc.project, tc.dep, tc.rebuild); got != tc.want {
+				t.Fatalf("shouldReapplyInPlace = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

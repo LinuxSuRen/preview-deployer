@@ -116,20 +116,34 @@ function canRedeploy(row: Deployment): boolean {
   return row.status !== 'destroyed' && !['provisioning', 'deploying', 'destroying'].includes(row.status)
 }
 
-async function redeploy(row: Deployment): Promise<void> {
+// redeploy reuses the VM when the environment runs the agent; rebuild always
+// throws the machine away and starts from a clean one.
+async function redeploy(row: Deployment, rebuild = false): Promise<void> {
   try {
-    await api.redeployDeployment(row.id)
-    ElMessage.success('已触发重新部署')
+    await api.redeployDeployment(row.id, rebuild)
+    ElMessage.success(rebuild ? '已触重建虚拟机' : '已触发重新部署')
     await load()
   } catch (err) {
     ElMessage.error(err instanceof ApiError ? err.message : '重新部署失败')
   }
 }
 
+async function rebuild(row: Deployment): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`重建将销毁虚拟机 ${row.vm_name || ''} 并重新创建，确认继续？`, '重建虚拟机', { type: 'warning' })
+  } catch {
+    return
+  }
+  await redeploy(row, true)
+}
+
 async function runAction(command: string, row: Deployment): Promise<void> {
   switch (command) {
     case 'redeploy':
-      await redeploy(row)
+      await redeploy(row, false)
+      break
+    case 'rebuild':
+      await rebuild(row)
       break
     case 'key':
       await downloadKey(row)
@@ -326,6 +340,7 @@ onMounted(load)
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="redeploy" :disabled="!canRedeploy(row)">重新部署</el-dropdown-item>
+                  <el-dropdown-item command="rebuild" :disabled="!canRedeploy(row)">重建虚拟机</el-dropdown-item>
                   <el-dropdown-item command="key" :disabled="!row.has_key">下载密钥</el-dropdown-item>
                   <el-dropdown-item command="agent" :disabled="!row.agent_phase || !row.vm_ip">Agent 状态页</el-dropdown-item>
                   <el-dropdown-item command="destroy" :disabled="row.status === 'destroyed'" divided>销毁</el-dropdown-item>

@@ -30,7 +30,10 @@ type PREvent struct {
 	Branch string
 	// Force rebuilds even when the environment already runs this commit, which
 	// is what a manual "redeploy" does.
-	Force        bool
+	Force bool
+	// Rebuild asks for a clean machine even when the agent could converge in
+	// place (used by the "重建虚拟机" action).
+	Rebuild      bool
 	RepoFullName string
 }
 
@@ -106,12 +109,10 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	if dep == nil {
 		dep = &model.Deployment{ProjectID: project.ID}
 	}
-	// Agent mode redeploys in place: the VM is already running the agent, so a
-	// manual redeploy only needs a new revision instead of a new machine.
-	if ev.Force && project.DeployMode == model.DeployModeAgent &&
-		dep != nil && dep.AgentToken != "" && dep.VMName != "" && dep.VMIP != "" &&
-		dep.Status != model.StatusDestroyed && dep.Status != model.StatusDestroying {
-		d.RepublishAgent(project, dep, ev)
+	// Agent mode applies in place: the VM already runs the agent, so a new commit
+	// or a manual redeploy only needs a new revision, not a new machine.
+	if shouldReapplyInPlace(project, dep, ev.Rebuild) {
+		d.ReapplyInPlace(project, dep, ev)
 		return
 	}
 

@@ -82,19 +82,43 @@ func (d *Deployer) DesiredState(project *model.Project, dep *model.Deployment) (
 	return state, nil
 }
 
-// RepublishAgent re-applies the current desired state in place. It is what a
-// manual redeploy means in agent mode: the VM already runs the agent, so there is
-// nothing to recreate, only a new revision to converge to.
-func (d *Deployer) RepublishAgent(project *model.Project, dep *model.Deployment, ev PREvent) {
+// shouldReapplyInPlace reports whether an agent environment can take a new
+// desired state without recreating the VM: the machine is up, it was provisioned
+// with the agent, and the operator did not ask for a clean rebuild.
+func shouldReapplyInPlace(project *model.Project, dep *model.Deployment, rebuild bool) bool {
+	if rebuild || dep == nil || project.DeployMode != model.DeployModeAgent {
+		return false
+	}
+	if dep.AgentToken == "" || dep.VMName == "" || dep.VMIP == "" {
+		return false
+	}
+	return dep.Status != model.StatusDestroyed && dep.Status != model.StatusDestroying
+}
+
+// ReapplyInPlace hands a new desired state (new commit, or a manual redeploy) to
+// the agent of an existing VM. Recreating the machine would only add boot time
+// and lose whatever state the environment already has; the agent converges.
+func (d *Deployer) ReapplyInPlace(project *model.Project, dep *model.Deployment, ev PREvent) {
+	dep.PRNumber = ev.Number
+	dep.Source = ev.Source()
+	dep.Branch = ev.Branch
+	dep.RefKey = ev.RefKey()
+	dep.HeadSHA = ev.HeadSHA
+	dep.HeadRef = ev.HeadRef
+	dep.HeadRepo = ev.HeadRepo
+	dep.ImageRef = d.imageTag(project, ev)
+	dep.Error = ""
 	dep.Status = model.StatusDeploying
+	dep.VMStatus = model.VMStatusRunning
+	dep.AppStatus = model.AppStatusPending
 	dep.AgentPhase = "published"
 	dep.AgentMessage = ""
 	d.PublishDesired(dep, dep.AgentToken)
 	d.DB.Save(dep)
-	d.Events.Emit(EventRedeploy, &project.ID, &dep.ID, "重新下发期望状态（原地重部署）",
-		map[string]any{"revision": dep.AgentRevision, "ref": dep.RefKey})
+	d.Events.Emit(EventRedeploy, &project.ID, &dep.ID, "复用虚拟机，重新下发应用",
+		map[string]any{"revision": dep.AgentRevision, "ref": dep.RefKey, "sha": ev.HeadSHA})
 	go d.watchAgent(project, dep.ID, dep.AgentRevision)
-	logger.Info("agent redeploy published in place", "deployment", dep.ID, "revision", dep.AgentRevision)
+	logger.Info("agent reapply in place", "deployment", dep.ID, "revision", dep.AgentRevision)
 }
 
 // PublishDesired gives an agent deployed environment a fresh revision the agent
