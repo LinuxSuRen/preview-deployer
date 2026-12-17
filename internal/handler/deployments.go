@@ -26,6 +26,14 @@ func (h *Handler) ListDeployments(c *gin.Context) {
 	if source := c.Query("source"); source != "" {
 		q = q.Where("source = ?", source)
 	}
+	// The machine and the workload are filtered separately: "VM is up but the app
+	// failed" is a different situation than "the VM never started".
+	if vm := c.Query("vm_status"); vm != "" {
+		q = q.Where("vm_status = ?", vm)
+	}
+	if app := c.Query("app_status"); app != "" {
+		q = q.Where("app_status = ?", app)
+	}
 	// q matches what an operator sees in the list: branch, VM name, image, the
 	// PR number or the commit.
 	if keyword := strings.TrimSpace(c.Query("q")); keyword != "" {

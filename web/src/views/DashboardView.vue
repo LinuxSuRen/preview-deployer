@@ -10,7 +10,8 @@ import type { Deployment } from '@/types'
 const rows = ref<Deployment[]>([])
 const loading = ref(false)
 const filterQ = ref('')
-const filterStatus = ref('')
+const filterVM = ref('')
+const filterApp = ref('')
 const filterSource = ref('')
 const live = ref(false)
 const errorDialog = ref(false)
@@ -80,7 +81,8 @@ async function load(): Promise<void> {
   try {
     const result = await api.listDeployments({
       q: filterQ.value.trim() || undefined,
-      status: filterStatus.value || undefined,
+      vmStatus: filterVM.value || undefined,
+      appStatus: filterApp.value || undefined,
       source: filterSource.value || undefined,
       page: page.value,
       pageSize: pageSize.value,
@@ -316,12 +318,18 @@ onUnmounted(() => {
         @keyup.enter="applyFilters"
         @clear="applyFilters"
       />
-      <el-select v-model="filterStatus" placeholder="全部状态" clearable style="width: 140px" @change="applyFilters">
-        <el-option label="运行中" value="healthy" />
-        <el-option label="失败" value="failed" />
-        <el-option label="创建虚拟机" value="provisioning" />
-        <el-option label="部署中" value="deploying" />
+      <el-select v-model="filterVM" placeholder="虚拟机状态" clearable style="width: 140px" @change="applyFilters">
+        <el-option label="创建中" value="creating" />
+        <el-option label="运行中" value="running" />
+        <el-option label="创建失败" value="failed" />
         <el-option label="已销毁" value="destroyed" />
+      </el-select>
+      <el-select v-model="filterApp" placeholder="应用状态" clearable style="width: 140px" @change="applyFilters">
+        <el-option label="待部署" value="pending" />
+        <el-option label="部署中" value="applying" />
+        <el-option label="已就绪" value="healthy" />
+        <el-option label="失败" value="failed" />
+        <el-option label="已移除" value="removed" />
       </el-select>
       <el-select v-model="filterSource" placeholder="全部来源" clearable style="width: 120px" @change="applyFilters">
         <el-option label="PR" value="pr" />

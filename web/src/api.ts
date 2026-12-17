@@ -104,7 +104,15 @@ export const api = {
     request(`/targets/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteTarget: (id: number) => request(`/targets/${id}`, { method: 'DELETE' }),
   listDeployments: (
-    filters: { q?: string; status?: string; source?: string; page?: number; pageSize?: number } = {},
+    filters: {
+      q?: string
+      status?: string
+      source?: string
+      vmStatus?: string
+      appStatus?: string
+      page?: number
+      pageSize?: number
+    } = {},
   ) => {
     const params = new URLSearchParams({
       page: String(filters.page ?? 1),
@@ -113,6 +121,8 @@ export const api = {
     if (filters.q) params.set('q', filters.q)
     if (filters.status) params.set('status', filters.status)
     if (filters.source) params.set('source', filters.source)
+    if (filters.vmStatus) params.set('vm_status', filters.vmStatus)
+    if (filters.appStatus) params.set('app_status', filters.appStatus)
     return requestPage<Deployment>(`/deployments?${params.toString()}`)
   },
   destroyDeployment: (id: number) => request(`/deployments/${id}/destroy`, { method: 'POST' }),
