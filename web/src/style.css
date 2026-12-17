@@ -143,3 +143,70 @@ body {
   font-size: 12px;
   line-height: 1.6;
 }
+
+/* SSH 终端：自定义标题栏（最小化/最大化/关闭）与最小化后的悬浮条 */
+.terminal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-right: 4px;
+  cursor: move;
+}
+
+.terminal-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.terminal-actions {
+  display: flex;
+  gap: 12px;
+  flex: none;
+}
+
+.terminal-dialog .el-dialog__body {
+  padding-top: 8px;
+}
+
+.terminal-chip {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 10px;
+  /* 固定深色，不跟随页面主题：浅色主题下与背景同色就看不见了 */
+  background: #0f172a;
+  color: #e2e8f0;
+  border: 1px solid rgb(148 163 184 / 45%);
+  box-shadow: 0 12px 32px rgb(15 23 42 / 45%);
+}
+
+.terminal-chip::before {
+  content: '';
+  width: 3px;
+  height: 18px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--el-color-primary, #409eff);
+}
+
+.terminal-chip-title {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: #e2e8f0;
+}
+
+.terminal-chip .el-button {
+  flex: none;
+}
+
