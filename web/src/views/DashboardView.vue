@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -12,6 +12,9 @@ const loading = ref(false)
 const filterQ = ref('')
 const filterStatus = ref('')
 const filterSource = ref('')
+const live = ref(false)
+let stream: EventSource | null = null
+let reloadTimer: number | null = null
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
@@ -240,7 +243,47 @@ function closeTerminal(): void {
   fit = null
 }
 
-onMounted(load)
+// reloadSoon collapses bursts of changes (a deploy writes several rows) into one
+// refetch of the current filters and page.
+function reloadSoon(): void {
+  if (reloadTimer) {
+    return
+  }
+  reloadTimer = window.setTimeout(() => {
+    reloadTimer = null
+    load()
+  }, 300)
+}
+
+// The stream only signals "something changed"; the list keeps its own filters and
+// pagination, so it refetches instead of trying to apply deltas.
+function connectStream(): void {
+  const token = encodeURIComponent(getToken())
+  stream = new EventSource(`/api/v1/deployments/stream?token=${token}`)
+  stream.addEventListener('ready', () => {
+    live.value = true
+  })
+  stream.addEventListener('changed', reloadSoon)
+  stream.onopen = () => {
+    live.value = true
+  }
+  // EventSource reconnects by itself; only the indicator changes.
+  stream.onerror = () => {
+    live.value = false
+  }
+}
+
+onMounted(() => {
+  load()
+  connectStream()
+})
+
+onUnmounted(() => {
+  stream?.close()
+  if (reloadTimer) {
+    clearTimeout(reloadTimer)
+  }
+})
 </script>
 
 <template>
@@ -267,6 +310,9 @@ onMounted(load)
         <el-option label="分支" value="branch" />
       </el-select>
       <el-button :loading="loading" @click="applyFilters">查询</el-button>
+      <span class="muted" style="align-self: center">
+        {{ live ? '实时更新已连接' : '实时更新断开（可手动刷新）' }}
+      </span>
     </div>
     <div class="block">
       <el-table :data="rows" v-loading="loading" row-key="id" empty-text="还没有预览环境">

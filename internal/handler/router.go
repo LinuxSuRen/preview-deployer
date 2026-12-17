@@ -31,6 +31,9 @@ func NewRouter(h *Handler, cfg *config.Config) *gin.Engine {
 	// Agents authenticate with the per-environment token issued by the control
 	// plane, not with a user session.
 	api.GET("/agent/binary", h.AgentBinary)
+	// The browser cannot set headers on an EventSource, so the stream
+	// authenticates from the token query parameter like the terminal does.
+	api.GET("/deployments/stream", h.DeploymentStream)
 	api.GET("/agents/:id/desired", h.AgentDesired)
 	api.POST("/agents/:id/status", h.AgentStatus)
 

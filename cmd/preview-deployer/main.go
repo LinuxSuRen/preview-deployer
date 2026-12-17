@@ -57,6 +57,7 @@ func main() {
 	bgCtx, stopBackground := context.WithCancel(context.Background())
 	defer stopBackground()
 	poller.Start(bgCtx)
+	go h.Watcher.Run(bgCtx)
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
