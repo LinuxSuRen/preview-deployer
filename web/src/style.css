@@ -143,3 +143,53 @@ body {
   font-size: 12px;
   line-height: 1.6;
 }
+
+/* SSH 终端：自定义标题栏（最小化/最大化/关闭）与最小化后的悬浮条 */
+.terminal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-right: 4px;
+  cursor: move;
+}
+
+.terminal-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.terminal-actions {
+  display: flex;
+  gap: 12px;
+  flex: none;
+}
+
+.terminal-dialog .el-dialog__body {
+  padding-top: 8px;
+}
+
+.terminal-chip {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--color-bg-elevated, #1f2937);
+  color: #e2e8f0;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+}
+
+.terminal-chip-title {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}

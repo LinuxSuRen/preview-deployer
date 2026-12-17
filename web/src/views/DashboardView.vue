@@ -24,6 +24,8 @@ const pageSize = ref(20)
 const total = ref(0)
 
 const terminalOpen = ref(false)
+const terminalFullscreen = ref(false)
+const terminalMinimized = ref(false)
 const terminalTitle = ref('SSH 终端')
 const terminalEl = ref<HTMLDivElement | null>(null)
 let term: Terminal | null = null
@@ -251,6 +253,37 @@ async function openTerminal(row: Deployment): Promise<void> {
   })
 }
 
+// The dialog chrome (drag, maximize, minimize) only affects the window: the
+// socket keeps running while minimized so the shell is not killed by a stray
+// close button.
+function toggleTerminalFullscreen(): void {
+  terminalFullscreen.value = !terminalFullscreen.value
+  nextTick(() => setTimeout(() => fit?.fit(), 60))
+}
+
+function minimizeTerminal(): void {
+  terminalMinimized.value = true
+  terminalOpen.value = false
+}
+
+function restoreTerminal(): void {
+  terminalMinimized.value = false
+  terminalOpen.value = true
+  nextTick(() => setTimeout(() => fit?.fit(), 60))
+}
+
+function onTerminalClose(): void {
+  if (!terminalMinimized.value) {
+    closeTerminal()
+  }
+}
+
+function hideTerminal(): void {
+  terminalMinimized.value = false
+  terminalOpen.value = false
+  closeTerminal()
+}
+
 function closeTerminal(): void {
   socket?.close()
   socket = null
@@ -463,15 +496,42 @@ onUnmounted(() => {
 
     <el-dialog
       v-model="terminalOpen"
-      :title="terminalTitle"
+      :fullscreen="terminalFullscreen"
       width="900px"
-      destroy-on-close
-      @closed="closeTerminal"
+      draggable
+      overflow
+      :show-close="false"
+      :close-on-click-modal="false"
+      class="terminal-dialog"
+      @close="onTerminalClose"
     >
-      <div ref="terminalEl" style="height: 460px; background: #000; padding: 6px" />
+      <template #header>
+        <div class="terminal-head">
+          <span class="terminal-title" :title="terminalTitle">{{ terminalTitle }}</span>
+          <span class="terminal-actions">
+            <el-button link @click="minimizeTerminal">最小化</el-button>
+            <el-button link @click="toggleTerminalFullscreen">
+              {{ terminalFullscreen ? '还原' : '最大化' }}
+            </el-button>
+            <el-button link @click="hideTerminal">关闭</el-button>
+          </span>
+        </div>
+      </template>
+      <div
+        ref="terminalEl"
+        :style="{ height: terminalFullscreen ? 'calc(100vh - 190px)' : '460px' }"
+        style="background: #000; padding: 6px"
+      />
       <p class="muted" style="margin: 8px 0 0">
         已用该环境的独立私钥自动登录（用户 <span class="mono">preview</span>，免密 sudo）。
       </p>
     </el-dialog>
+
+    <!-- 最小化后停在这里：会话仍在，点「还原」回到终端 -->
+    <div v-if="terminalMinimized" class="terminal-chip">
+      <span class="terminal-chip-title">{{ terminalTitle }}</span>
+      <el-button size="small" @click="restoreTerminal">还原</el-button>
+      <el-button size="small" text @click="hideTerminal">关闭</el-button>
+    </div>
   </div>
 </template>
