@@ -112,6 +112,11 @@ func (p *Poller) runIfDue(ctx context.Context) {
 // machine. Health is a property of the running service: if it answers 200 now, the
 // deployment is successful even if an earlier attempt timed out.
 func (p *Poller) recheckUnhealthy(ctx context.Context) {
+	// A ready environment is the only one with an address to offer.
+	p.DB.Model(&model.Deployment{}).
+		Where("destroyed_at IS NULL AND status <> ? AND (app_url <> '' OR health_url <> '')", model.StatusHealthy).
+		Updates(map[string]any{"app_url": "", "health_url": ""})
+
 	// Keep the two status fields consistent for rows written by older versions
 	// (and by any path that updated one without the other).
 	p.DB.Model(&model.Deployment{}).
@@ -133,10 +138,6 @@ func (p *Poller) recheckUnhealthy(ctx context.Context) {
 		var project model.Project
 		if err := p.DB.First(&project, dep.ProjectID).Error; err != nil {
 			continue
-		}
-		if dep.HealthURL == "" || dep.AppURL == "" {
-			applyURLs(&project, dep)
-			p.DB.Save(dep)
 		}
 		code, err := ProbeHealth(ctx, HealthURLOf(&project, dep))
 		if err != nil {
