@@ -239,7 +239,7 @@ func (a *Agent) apply(ctx context.Context, desired *DesiredState) error {
 		cmd.Stdin = bytes.NewReader(data)
 		_ = cmd.Run()
 	}
-	out, err := a.compose(ctx, "up", "-d", "--remove-orphans")
+	out, err := a.compose(ctx, "up", "-d", "--remove-orphans", "--force-recreate")
 	if err != nil {
 		if ctx.Err() != nil {
 			// The daemon keeps pulling in the background; killing the client is not

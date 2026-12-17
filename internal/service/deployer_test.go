@@ -57,7 +57,7 @@ func TestAptMirrorBlock(t *testing.T) {
 func TestCloudInitUsesEnvironmentKeyAndRebuildsIdentity(t *testing.T) {
 	d := &Deployer{Cfg: &config.Config{}}
 	pub := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITESTKEY preview-deployer"
-	userData, metaData, err := d.cloudInit("demo-pr-7", pub, nil, &model.Project{})
+	userData, metaData, err := d.cloudInit("demo-pr-7", pub, nil, &model.Project{}, "")
 	if err != nil {
 		t.Fatalf("cloudInit: %v", err)
 	}
@@ -226,7 +226,7 @@ func TestComposeFileFallbackFailureMentionsBoth(t *testing.T) {
 func TestCloudInitInjectsProxy(t *testing.T) {
 	d := &Deployer{Cfg: &config.Config{}}
 	project := &model.Project{HTTPProxy: "http://proxy.lan:3128", NoProxy: "localhost,10.0.0.0/8"}
-	userData, _, err := d.cloudInit("demo-pr-8", "ssh-ed25519 AAAA test", nil, project)
+	userData, _, err := d.cloudInit("demo-pr-8", "ssh-ed25519 AAAA test", nil, project, "")
 	if err != nil {
 		t.Fatalf("cloudInit: %v", err)
 	}
@@ -247,7 +247,7 @@ func TestCloudInitInjectsProxy(t *testing.T) {
 
 func TestCloudInitWithoutProxyHasNoProxyFiles(t *testing.T) {
 	d := &Deployer{Cfg: &config.Config{}}
-	userData, _, err := d.cloudInit("demo-pr-9", "ssh-ed25519 AAAA test", nil, &model.Project{})
+	userData, _, err := d.cloudInit("demo-pr-9", "ssh-ed25519 AAAA test", nil, &model.Project{}, "")
 	if err != nil {
 		t.Fatalf("cloudInit: %v", err)
 	}
@@ -262,5 +262,49 @@ func TestDesiredFingerprintCoversProxy(t *testing.T) {
 	state.Proxy = &ProxyConfig{HTTP: "http://proxy.lan:3128"}
 	if desiredFingerprint(state) == state.Fingerprint {
 		t.Fatal("adding a proxy must change the fingerprint")
+	}
+}
+
+func TestCloudInitInjectsImageCacheMirror(t *testing.T) {
+	d := &Deployer{Cfg: &config.Config{}}
+	userData, _, err := d.cloudInit("demo-cache", "ssh-ed25519 AAAA test", nil, &model.Project{}, "http://192.168.122.1:5000")
+	if err != nil {
+		t.Fatalf("cloudInit: %v", err)
+	}
+	for _, want := range []string{
+		"/etc/docker/daemon.json",
+		`"registry-mirrors": ["http://192.168.122.1:5000"]`,
+		`"insecure-registries": ["192.168.122.1:5000"]`,
+		"systemctl restart docker",
+	} {
+		if !strings.Contains(userData, want) {
+			t.Fatalf("cloud-init missing %q", want)
+		}
+	}
+}
+
+func TestCloudInitWithoutImageCacheHasNoDaemonJSON(t *testing.T) {
+	d := &Deployer{Cfg: &config.Config{}}
+	userData, _, err := d.cloudInit("demo-nocache", "ssh-ed25519 AAAA test", nil, &model.Project{}, "")
+	if err != nil {
+		t.Fatalf("cloudInit: %v", err)
+	}
+	if strings.Contains(userData, "daemon.json") || strings.Contains(userData, "registry-mirrors") {
+		t.Fatal("a disabled cache must not touch the docker daemon configuration")
+	}
+}
+
+func TestImageCacheMirrorNormalisesAddress(t *testing.T) {
+	d := &Deployer{Cfg: &config.Config{ImageCacheAddr: "192.168.122.1"}}
+	if got := d.ImageCacheMirror(); got != "http://192.168.122.1:5000" {
+		t.Fatalf("mirror = %q", got)
+	}
+	d.Cfg.ImageCacheAddr = "127.0.0.1:5005"
+	if got := d.ImageCacheMirror(); got != "http://127.0.0.1:5005" {
+		t.Fatalf("mirror = %q", got)
+	}
+	d.Cfg.ImageCacheAddr = ""
+	if got := d.ImageCacheMirror(); got != "" {
+		t.Fatalf("mirror = %q", got)
 	}
 }

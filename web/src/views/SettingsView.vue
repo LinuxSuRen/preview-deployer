@@ -15,7 +15,13 @@ const poll = reactive({
   lastRun: '',
   lastError: '',
   reclaimOnFailure: false,
+  imageCacheEnabled: false,
+  imageCacheAddr: '',
+  imageCacheStatus: '',
 })
+
+const imageCacheText = (status: string): string =>
+  ({ running: '运行中', stopped: '已停止', absent: '未创建' })[status] ?? (status || '未知')
 
 async function loadPoll(): Promise<void> {
   try {
@@ -26,6 +32,9 @@ async function loadPoll(): Promise<void> {
     poll.lastRun = st.poll_last_run ? new Date(st.poll_last_run).toLocaleString() : ''
     poll.lastError = st.poll_last_error
     poll.reclaimOnFailure = st.reclaim_on_failure
+    poll.imageCacheEnabled = st.image_cache_enabled
+    poll.imageCacheAddr = st.image_cache_mirror || st.image_cache_addr
+    poll.imageCacheStatus = st.image_cache_status
   } catch (err) {
     ElMessage.error(err instanceof ApiError ? err.message : '加载轮询设置失败')
   }
@@ -33,7 +42,7 @@ async function loadPoll(): Promise<void> {
 
 async function savePoll(): Promise<void> {
   try {
-    await api.updateSettings(poll.interval.trim(), poll.reclaimOnFailure)
+    await api.updateSettings(poll.interval.trim(), poll.reclaimOnFailure, poll.imageCacheEnabled)
     ElMessage.success('轮询设置已保存')
     await loadPoll()
   } catch (err) {
@@ -128,6 +137,32 @@ onMounted(load)
         状态：{{ poll.enabled ? '已启用' : '已关闭' }}
         <span v-if="poll.lastRun">，最近执行 {{ poll.lastRun }}</span>
         <span v-if="poll.lastError">，最近错误：{{ poll.lastError }}</span>
+      </p>
+    </div>
+
+    <div class="block">
+      <h3 style="margin-top: 0">镜像缓存</h3>
+      <p class="muted">
+        开启后在本机启动一个 <span class="mono">registry:2</span> 作为拉取缓存（Docker Hub 代理），
+        并把每个预览虚拟机的 docker daemon 指向它。多台虚拟机拉同一镜像时，只有第一次走外网。
+        关闭后容器会停止，缓存数据保留在 <span class="mono">preview-registry-data</span> 卷里。
+      </p>
+      <el-form inline>
+        <el-form-item label="启用">
+          <el-switch v-model="poll.imageCacheEnabled" />
+        </el-form-item>
+        <el-form-item label="缓存地址">
+          <span class="mono">{{ poll.imageCacheAddr || '-' }}</span>
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-tag :type="poll.imageCacheStatus === 'running' ? 'success' : 'info'" size="small">
+            {{ imageCacheText(poll.imageCacheStatus) }}
+          </el-tag>
+        </el-form-item>
+        <el-button type="primary" @click="savePoll">保存</el-button>
+      </el-form>
+      <p class="muted">
+        保存时会立刻启动/停止缓存容器；启用状态下每次部署都会确认它还在运行。
       </p>
     </div>
 

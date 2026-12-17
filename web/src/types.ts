@@ -107,4 +107,8 @@ export interface PollerStatus {
   poll_last_run: string | null
   poll_last_error: string
   reclaim_on_failure: boolean
+  image_cache_enabled: boolean
+  image_cache_addr: string
+  image_cache_mirror: string
+  image_cache_status: string
 }
