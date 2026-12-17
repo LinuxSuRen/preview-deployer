@@ -292,6 +292,16 @@ function closeTerminal(): void {
   fit = null
 }
 
+// commitURL links a deployment to the commit it was built from, so clicking the
+// short sha opens the exact revision.
+function commitURL(row: Deployment): string {
+  const repo = row.repo_full_name || ''
+  if (!repo || !row.head_sha) {
+    return '#'
+  }
+  return `https://github.com/${repo}/commit/${row.head_sha}`
+}
+
 // oneLine flattens a multi-line error for the table cell; the full text stays
 // available in the dialog.
 function oneLine(text: string): string {
@@ -407,6 +417,21 @@ onUnmounted(() => {
         <el-table-column prop="repo_full_name" label="仓库" min-width="200">
           <template #default="{ row }">
             <span class="mono">{{ row.repo_full_name || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="提交" width="130">
+          <template #default="{ row }">
+            <a
+              v-if="row.head_sha"
+              :href="commitURL(row)"
+              target="_blank"
+              rel="noreferrer"
+              class="mono"
+              :title="row.head_sha"
+            >
+              {{ row.head_sha.slice(0, 8) }}
+            </a>
+            <span v-else class="muted">-</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="230">
