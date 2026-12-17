@@ -19,24 +19,29 @@ const minPollInterval = 30 * time.Second
 type settingsRequest struct {
 	PollInterval     string `json:"poll_interval"`
 	ReclaimOnFailure *bool  `json:"reclaim_on_failure"`
+	ImageCache       *bool  `json:"image_cache_enabled"`
 }
 
 // settingsPayload merges the poller state with the other runtime knobs.
-func (h *Handler) settingsPayload() gin.H {
+func (h *Handler) settingsPayload(ctx context.Context) gin.H {
 	st := h.Poller.Status()
 	return gin.H{
-		"poll_interval":      st.Interval,
-		"poll_enabled":       st.Enabled,
-		"poll_running":       st.Running,
-		"poll_last_run":      st.LastRun,
-		"poll_last_error":    st.LastError,
-		"reclaim_on_failure": service.ReclaimOnFailure(h.DB),
+		"poll_interval":       st.Interval,
+		"poll_enabled":        st.Enabled,
+		"poll_running":        st.Running,
+		"poll_last_run":       st.LastRun,
+		"poll_last_error":     st.LastError,
+		"reclaim_on_failure":  service.ReclaimOnFailure(h.DB),
+		"image_cache_enabled": service.ImageCacheEnabled(h.DB),
+		"image_cache_addr":    h.Cfg.ImageCacheAddr,
+		"image_cache_mirror":  h.Deployer.ImageCacheMirror(),
+		"image_cache_status":  h.Deployer.ImageCacheStatus(ctx),
 	}
 }
 
 // GetSettings returns the runtime knobs plus the poller state.
 func (h *Handler) GetSettings(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"data": h.settingsPayload()})
+	c.JSON(http.StatusOK, gin.H{"data": h.settingsPayload(c.Request.Context())})
 }
 
 // UpdateSettings persists runtime knobs. The poller re-reads the interval on
@@ -73,7 +78,28 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 			return
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"data": h.settingsPayload()})
+	if req.ImageCache != nil {
+		value := "false"
+		if *req.ImageCache {
+			// Turn the cache on only when it really runs: a VM pointed at a dead
+			// mirror fails every pull.
+			if err := h.Deployer.EnsureImageCache(c.Request.Context()); err != nil {
+				logger.Warn("start image cache failed", "err", err)
+				fail(c, http.StatusBadGateway, "image_cache_failed", "镜像缓存启动失败："+err.Error())
+				return
+			}
+			value = "true"
+		} else {
+			if err := h.Deployer.StopImageCache(c.Request.Context()); err != nil {
+				logger.Warn("stop image cache failed", "err", err)
+			}
+		}
+		if err := service.SetSetting(h.DB, service.SettingImageCacheEnabled, value); err != nil {
+			fail(c, http.StatusInternalServerError, "save_failed", "保存设置失败，请稍后重试")
+			return
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": h.settingsPayload(c.Request.Context())})
 }
 
 // PollNow runs one reconcile pass in the background, for operators who do not

@@ -176,7 +176,19 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 		install = &agentInstall{ServerURL: d.Cfg.AgentServerURL, Token: token, VMName: vmName}
 	}
 
-	userData, metaData, err := d.cloudInit(vmName, pubKey, install, project)
+	// A shared pull-through cache on this host keeps every VM from downloading the
+	// same layers. If it cannot be started we deploy without it instead of
+	// pointing the VM's docker daemon at a dead mirror.
+	mirror := ""
+	if ImageCacheEnabled(d.DB) {
+		if err := d.EnsureImageCache(deployCtx); err != nil {
+			logger.Warn("image cache unavailable, deploying without it", "err", err)
+		} else {
+			mirror = d.ImageCacheMirror()
+		}
+	}
+
+	userData, metaData, err := d.cloudInit(vmName, pubKey, install, project, mirror)
 	if err != nil {
 		d.failDeploy(project, dep, nil, fmt.Errorf("build cloud-init: %w", err))
 		return
@@ -422,7 +434,7 @@ func sanitizeImageTag(value string) string {
 // of that environment's own keypair. agent is non-nil when the project deploys
 // through the in-VM agent, which then also pulls its binary from the control
 // plane and runs as a systemd unit.
-func (d *Deployer) cloudInit(vmName, pubKey string, agent *agentInstall, project *model.Project) (string, string, error) {
+func (d *Deployer) cloudInit(vmName, pubKey string, agent *agentInstall, project *model.Project, imageMirror string) (string, string, error) {
 	userData := fmt.Sprintf(`#cloud-config
 hostname: %s
 users:
@@ -442,7 +454,7 @@ write_files:
     permissions: '0600'
     content: |
       %s
-%s%s
+%s%s%s
 bootcmd:
   # A cloned image carries the machine-id of the image it was built from, so
   # every clone presents the same DHCP DUID and they fight over one lease.
@@ -460,8 +472,9 @@ packages:
   - docker-compose-v2
 runcmd:
   - systemctl enable --now docker
-%s%s
-`, vmName, pubKey, pubKey, agent.writeFiles(), proxyCloudInit(project), aptMirrorBlock(d.Cfg.APTMirror), agent.runCmd(), proxyCloudCommands(project))
+%s%s%s
+`, vmName, pubKey, pubKey, agent.writeFiles(), proxyCloudInit(project), imageCacheCloudInit(imageMirror),
+		aptMirrorBlock(d.Cfg.APTMirror), agent.runCmd(), proxyCloudCommands(project), imageCacheCloudCommands(imageMirror))
 	metaData := fmt.Sprintf("instance-id: %s\nlocal-hostname: %s\n", vmName, vmName)
 	return userData, metaData, nil
 }
@@ -684,7 +697,7 @@ func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, pr
 	if budget <= 0 {
 		budget = 1200
 	}
-	cmd := fmt.Sprintf("%scd /opt/preview && timeout %d docker compose up -d --remove-orphans 2>&1",
+	cmd := fmt.Sprintf("%scd /opt/preview && timeout %d docker compose up -d --remove-orphans --force-recreate 2>&1",
 		proxyEnvPrefix(project), budget)
 	if out, err := conn.Run(cmd); err != nil {
 		// Pull failures are the common case and compose reports them on stderr;
@@ -932,4 +945,30 @@ func TerminalReady(dep *model.Deployment) bool {
 		return false
 	}
 	return true
+}
+
+// imageCacheCloudInit renders the docker daemon configuration that sends pulls
+// through the host's pull-through registry. An empty mirror renders nothing.
+func imageCacheCloudInit(mirror string) string {
+	if mirror == "" {
+		return ""
+	}
+	host := strings.TrimPrefix(mirror, "http://")
+	return fmt.Sprintf(`  - path: /etc/docker/daemon.json
+    owner: root:root
+    permissions: '0644'
+    content: |
+      {
+        "registry-mirrors": ["%[1]s"],
+        "insecure-registries": ["%[2]s"]
+      }
+`, mirror, host)
+}
+
+// imageCacheCloudCommands restarts docker so the mirror takes effect.
+func imageCacheCloudCommands(mirror string) string {
+	if mirror == "" {
+		return ""
+	}
+	return "  - systemctl restart docker || true\n"
 }

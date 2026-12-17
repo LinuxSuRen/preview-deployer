@@ -141,12 +141,13 @@ export const api = {
   deleteWebhookEndpoint: (id: number) =>
     request(`/webhook-endpoints/${id}`, { method: 'DELETE' }),
   getSettings: () => request<PollerStatus>('/settings'),
-  updateSettings: (pollInterval: string, reclaimOnFailure?: boolean) =>
+  updateSettings: (pollInterval: string, reclaimOnFailure?: boolean, imageCache?: boolean) =>
     request<PollerStatus>('/settings', {
       method: 'PUT',
       body: JSON.stringify({
         poll_interval: pollInterval,
         ...(reclaimOnFailure === undefined ? {} : { reclaim_on_failure: reclaimOnFailure }),
+        ...(imageCache === undefined ? {} : { image_cache_enabled: imageCache }),
       }),
     }),
   pollNow: () => request('/settings/poll-now', { method: 'POST' }),

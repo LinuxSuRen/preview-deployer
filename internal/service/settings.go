@@ -11,6 +11,15 @@ import (
 // SettingPollInterval stores the reconcile interval as a Go duration string.
 const SettingPollInterval = "poll_interval"
 
+// SettingImageCacheEnabled decides whether VMs point their docker daemon at the
+// host's pull-through registry.
+const SettingImageCacheEnabled = "image_cache_enabled"
+
+// ImageCacheEnabled reports whether the shared image cache is on.
+func ImageCacheEnabled(db *gorm.DB) bool {
+	return GetSetting(db, SettingImageCacheEnabled, "false") == "true"
+}
+
 // SettingReclaimOnFailure decides whether a failed deployment destroys its VM.
 const SettingReclaimOnFailure = "reclaim_on_failure"
 
