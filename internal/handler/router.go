@@ -37,6 +37,7 @@ func NewRouter(h *Handler, cfg *config.Config) *gin.Engine {
 	authed.GET("/deployments", h.ListDeployments)
 	authed.GET("/deployments/:id", h.GetDeployment)
 	authed.POST("/deployments/:id/destroy", h.DestroyDeployment)
+	authed.POST("/deployments/:id/redeploy", h.RedeployDeployment)
 	authed.GET("/deployments/:id/key", h.DownloadDeploymentKey)
 	authed.GET("/events", h.ListEvents)
 

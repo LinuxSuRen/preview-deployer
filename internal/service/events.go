@@ -19,6 +19,7 @@ const (
 	EventVMCreated     = "vm.created"
 	EventVMDestroyed   = "vm.destroyed"
 	EventDeployStarted = "deploy.started"
+	EventRedeploy      = "deploy.redeploy"
 	EventDeployOK      = "deploy.succeeded"
 	EventDeployFailed  = "deploy.failed"
 	EventEnvDestroyed  = "environment.destroyed"

@@ -27,7 +27,10 @@ type PREvent struct {
 	// read from the repository that actually holds the commit.
 	HeadRepo string
 	// Branch is set for branch based environments; Number stays 0 for them.
-	Branch       string
+	Branch string
+	// Force rebuilds even when the environment already runs this commit, which
+	// is what a manual "redeploy" does.
+	Force        bool
 	RepoFullName string
 }
 
@@ -96,7 +99,7 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	}
 
 	dep := d.activeDeploymentByRef(project.ID, ev.RefKey())
-	if dep != nil && dep.HeadSHA == ev.HeadSHA && dep.Status == model.StatusHealthy {
+	if !ev.Force && dep != nil && dep.HeadSHA == ev.HeadSHA && dep.Status == model.StatusHealthy {
 		logger.Info("deployment already up to date", "project", project.ID, "pr", ev.Number)
 		return
 	}

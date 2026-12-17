@@ -81,6 +81,35 @@ function changePageSize(value: number): void {
   load()
 }
 
+// canRedeploy hides the action while a deployment is already running.
+function canRedeploy(row: Deployment): boolean {
+  return row.status !== 'destroyed' && !['provisioning', 'deploying', 'destroying'].includes(row.status)
+}
+
+async function redeploy(row: Deployment): Promise<void> {
+  try {
+    await api.redeployDeployment(row.id)
+    ElMessage.success('已触发重新部署')
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof ApiError ? err.message : '重新部署失败')
+  }
+}
+
+async function runAction(command: string, row: Deployment): Promise<void> {
+  switch (command) {
+    case 'redeploy':
+      await redeploy(row)
+      break
+    case 'key':
+      await downloadKey(row)
+      break
+    case 'destroy':
+      await destroy(row)
+      break
+  }
+}
+
 async function destroy(row: Deployment): Promise<void> {
   try {
     await ElMessageBox.confirm(`确认销毁 PR #${row.pr_number} 的预览环境？`, '销毁预览环境', { type: 'warning' })
@@ -236,9 +265,8 @@ onMounted(load)
             <span v-else class="muted">-</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="250" fixed="right">
+        <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="row.has_key" size="small" @click="downloadKey(row)">密钥</el-button>
             <el-button
               v-if="row.terminal_ready"
               size="small"
@@ -248,15 +276,16 @@ onMounted(load)
             >
               终端
             </el-button>
-            <el-button
-              v-if="row.status !== 'destroyed'"
-              size="small"
-              type="danger"
-              plain
-              @click="destroy(row)"
-            >
-              销毁
-            </el-button>
+            <el-dropdown trigger="click" style="margin-left: 8px" @command="(cmd: string) => runAction(cmd, row)">
+              <el-button size="small" text aria-label="更多操作">⋯</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="redeploy" :disabled="!canRedeploy(row)">重新部署</el-dropdown-item>
+                  <el-dropdown-item command="key" :disabled="!row.has_key">下载密钥</el-dropdown-item>
+                  <el-dropdown-item command="destroy" :disabled="row.status === 'destroyed'" divided>销毁</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </template>
         </el-table-column>
       </el-table>

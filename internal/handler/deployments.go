@@ -144,3 +144,41 @@ func parseUint(raw string) uint {
 	v, _ := strconv.ParseUint(raw, 10, 64)
 	return uint(v)
 }
+
+// RedeployDeployment rebuilds an environment from the commit it already tracks.
+// It is the manual equivalent of a pull request update: the old VM is dropped and
+// a fresh one is created from the same head SHA.
+func (h *Handler) RedeployDeployment(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	var dep model.Deployment
+	if err := h.DB.First(&dep, id).Error; err != nil {
+		fail(c, http.StatusNotFound, "not_found", "部署不存在")
+		return
+	}
+	if dep.Status == model.StatusDestroyed {
+		fail(c, http.StatusConflict, "destroyed", "环境已销毁，无法重新部署")
+		return
+	}
+	switch dep.Status {
+	case model.StatusProvisioning, model.StatusDeploying, model.StatusDestroying:
+		fail(c, http.StatusConflict, "in_flight", "部署正在进行中，请稍后再试")
+		return
+	}
+	var project model.Project
+	if err := h.DB.First(&project, dep.ProjectID).Error; err != nil {
+		fail(c, http.StatusNotFound, "not_found", "项目不存在")
+		return
+	}
+	ev := service.PREvent{
+		Action: "redeploy", Number: dep.PRNumber, HeadSHA: dep.HeadSHA,
+		HeadRef: dep.HeadRef, HeadRepo: dep.HeadRepo, Branch: dep.Branch,
+		Force: true, RepoFullName: project.RepoFullName,
+	}
+	h.Events.Emit(service.EventRedeploy, &project.ID, &dep.ID, "收到手动重新部署请求",
+		map[string]any{"ref": dep.RefKey, "sha": dep.HeadSHA})
+	go h.Deployer.Apply(backgroundContext(), &project, ev)
+	c.JSON(http.StatusAccepted, gin.H{"data": gin.H{"accepted": true}})
+}
