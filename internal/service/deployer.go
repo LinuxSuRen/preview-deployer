@@ -182,6 +182,8 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 		return
 	}
 
+	// Warm the compose directory cache before the agent can ask for it.
+	go d.warmSource(project, dep)
 	vm, err := prov.Create(deployCtx, provider.VMSpec{
 		Name: vmName, CPU: project.CPU, MemoryMB: project.MemoryMB, DiskGB: project.DiskGB,
 		BaseImage: target.BaseImage, Network: target.Network, WorkDir: target.WorkDir,

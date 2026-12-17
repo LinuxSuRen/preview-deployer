@@ -7,9 +7,11 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -26,7 +28,7 @@ func main() {
 		token       = flag.String("token", env("PREVIEW_AGENT_TOKEN", ""), "per-environment agent token")
 		web         = flag.String("web", env("PREVIEW_WEB", ":8099"), "status page listen address")
 		interval    = flag.Duration("interval", 3*time.Second, "desired state poll interval")
-		timeout     = flag.Duration("timeout", 5*time.Minute, "how long one apply may take")
+		timeout     = flag.Duration("timeout", 20*time.Minute, "how long one apply may take")
 	)
 	flag.Parse()
 
@@ -36,6 +38,13 @@ func main() {
 	}
 	if *server == "" || *agentID == "" || *token == "" {
 		log.Fatal("PREVIEW_SERVER / PREVIEW_AGENT_ID / PREVIEW_AGENT_TOKEN are required")
+	}
+
+	// Cloud images often run without a persistent journal, so keep our own log
+	// next to the work directory: it is the only way to see why an apply failed.
+	if logFile := openAgentLog(env("PREVIEW_WORKDIR", "/opt/preview")); logFile != nil {
+		defer logFile.Close()
+		log.SetOutput(io.MultiWriter(os.Stderr, logFile))
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -62,4 +71,21 @@ func env(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+// openAgentLog appends to <workdir>/agent.log, truncating when it grows past a
+// few megabytes so a chatty agent cannot fill the disk.
+func openAgentLog(workDir string) *os.File {
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		return nil
+	}
+	path := filepath.Join(workDir, "agent.log")
+	if info, err := os.Stat(path); err == nil && info.Size() > 5<<20 {
+		_ = os.Remove(path)
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil
+	}
+	return file
 }

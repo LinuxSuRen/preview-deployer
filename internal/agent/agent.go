@@ -237,13 +237,18 @@ func (a *Agent) apply(ctx context.Context, desired *DesiredState) error {
 
 // deliverSource downloads the compose file's directory from the control plane
 // (the VM has no repository credentials) and unpacks it next to the compose file.
+// sourceClient is separate from the control plane client: the archive hop is slow
+// (the control plane may have to fetch the repository first), so it must not be
+// bound by the short poll timeout.
+var sourceClient = &http.Client{Timeout: 5 * time.Minute}
+
 func (a *Agent) deliverSource(ctx context.Context, url string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("X-Agent-Token", a.cfg.Token)
-	resp, err := a.client.Do(req)
+	resp, err := sourceClient.Do(req)
 	if err != nil {
 		return err
 	}

@@ -147,6 +147,20 @@ func (d *Deployer) SourceArchive(project *model.Project, dep *model.Deployment) 
 	return d.sourceArchive(project, dep)
 }
 
+// warmSource fetches the compose directory ahead of time. The agent asks for it
+// right after boot; without this the agent waits for the (slow) repository
+// download and may time out before it starts.
+func (d *Deployer) warmSource(project *model.Project, dep *model.Deployment) {
+	raw, err := d.SourceArchive(project, dep)
+	if err != nil {
+		logger.Warn("warm source archive failed", "project", project.ID, "deployment", dep.ID, "err", err)
+		return
+	}
+	if len(raw) > 0 {
+		logger.Info("source archive warmed", "project", project.ID, "deployment", dep.ID, "bytes", len(raw))
+	}
+}
+
 // Rebuild tears the machine down and starts a fresh deployment. It is available
 // whenever the environment still owns a machine, including while a deployment is
 // running or stuck: the old record is closed first so the new Apply starts from a
