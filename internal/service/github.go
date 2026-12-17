@@ -24,7 +24,7 @@ func NewGitHub(token, baseURL string) *GitHub {
 	if baseURL == "" {
 		baseURL = "https://api.github.com"
 	}
-	return &GitHub{Token: token, BaseURL: baseURL, Client: &http.Client{Timeout: 30 * time.Second}}
+	return &GitHub{Token: token, BaseURL: baseURL, Client: &http.Client{Timeout: 30 * time.Second, Transport: outboundTransport}}
 }
 
 func (g *GitHub) do(method, path string, body any, accept string) ([]byte, error) {

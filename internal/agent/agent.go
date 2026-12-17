@@ -215,6 +215,12 @@ func (a *Agent) apply(ctx context.Context, desired *DesiredState) error {
 	}
 	if desired.SourceURL != "" {
 		if err := a.deliverSource(ctx, desired.SourceURL); err != nil {
+			var transient transientSourceError
+			if errors.As(err, &transient) {
+				// The control plane could not fetch the repository right now; that is
+				// not the VM's fault and is worth another try shortly.
+				return a.later(ctx, desired, "源码目录暂时取不到，稍后重试: "+err.Error())
+			}
 			return a.fail(ctx, desired, "投递源码目录失败: "+err.Error())
 		}
 	}
@@ -260,6 +266,14 @@ func (a *Agent) apply(ctx context.Context, desired *DesiredState) error {
 
 // deliverSource downloads the compose file's directory from the control plane
 // (the VM has no repository credentials) and unpacks it next to the compose file.
+// transientSourceError marks a source download that is worth retrying: the
+// control plane answered 5xx (it could not reach the repository right now) or the
+// connection failed.
+type transientSourceError struct{ err error }
+
+func (e transientSourceError) Error() string { return e.err.Error() }
+func (e transientSourceError) Unwrap() error { return e.err }
+
 // sourceClient is separate from the control plane client: the archive hop is slow
 // (the control plane may have to fetch the repository first), so it must not be
 // bound by the short poll timeout.
@@ -273,12 +287,16 @@ func (a *Agent) deliverSource(ctx context.Context, url string) error {
 	req.Header.Set("X-Agent-Token", a.cfg.Token)
 	resp, err := sourceClient.Do(req)
 	if err != nil {
-		return err
+		return transientSourceError{err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, trim(string(body)))
+		detail := fmt.Errorf("HTTP %d: %s", resp.StatusCode, trim(string(body)))
+		if resp.StatusCode >= 500 {
+			return transientSourceError{detail}
+		}
+		return detail
 	}
 	target := filepath.Join(a.cfg.WorkDir, "source.tar.gz")
 	file, err := os.Create(target)

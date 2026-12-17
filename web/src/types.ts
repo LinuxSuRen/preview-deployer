@@ -111,4 +111,7 @@ export interface PollerStatus {
   image_cache_addr: string
   image_cache_mirror: string
   image_cache_status: string
+  outbound_proxy: string
+  outbound_proxy_set: boolean
+  outbound_no_proxy: string
 }

@@ -46,6 +46,9 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := service.LoadOutboundProxy(gdb); err != nil {
+		logger.Warn("outbound proxy setting is invalid, falling back to the environment", "err", err)
+	}
 	gh := service.NewGitHub(cfg.GitHubToken, cfg.GitHubAPIBase)
 	events := &service.Events{DB: gdb}
 	deployer := service.NewDeployer(gdb, cfg, gh, events)

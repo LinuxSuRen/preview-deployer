@@ -68,6 +68,7 @@ func NewRouter(h *Handler, cfg *config.Config) *gin.Engine {
 	admin.GET("/settings", h.GetSettings)
 	admin.PUT("/settings", h.UpdateSettings)
 	admin.POST("/settings/poll-now", h.PollNow)
+	admin.POST("/settings/proxy-test", h.TestOutboundProxy)
 
 	// Serve the embedded SPA; unknown API paths must stay JSON.
 	spa := web.Handler()
