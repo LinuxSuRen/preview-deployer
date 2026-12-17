@@ -197,6 +197,14 @@ func (h *Handler) DeleteProject(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var project model.Project
+	if err := h.DB.First(&project, id).Error; err != nil {
+		fail(c, http.StatusNotFound, "not_found", "项目不存在")
+		return
+	}
+	// Recycle the environments first: once the project row is gone nothing can
+	// resolve its target any more, and the VMs would leak.
+	h.Deployer.CleanupProject(backgroundContext(), &project)
 	if err := h.DB.Delete(&model.Project{}, id).Error; err != nil {
 		fail(c, http.StatusInternalServerError, "delete_failed", "删除失败，请稍后重试")
 		return

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -253,4 +254,33 @@ func (a *agentInstall) runCmd() string {
   - systemctl daemon-reload
   - systemctl enable --now preview-agent
 `, a.ServerURL)
+}
+
+// CleanupProject recycles every environment of a project before the project row
+// is removed. Without it the deployment rows would survive their project and the
+// destroy endpoint could never resolve the target to delete the VM.
+func (d *Deployer) CleanupProject(ctx context.Context, project *model.Project) {
+	var deps []model.Deployment
+	d.DB.Where("project_id = ? AND destroyed_at IS NULL", project.ID).Find(&deps)
+	prov, provErr := d.providerForProject(project)
+	for i := range deps {
+		dep := &deps[i]
+		if provErr != nil {
+			logger.Warn("cleanup project: provider unavailable", "project", project.ID, "err", provErr)
+		} else if dep.VMName != "" {
+			if err := prov.Destroy(ctx, dep.VMName); err != nil {
+				logger.Warn("cleanup project: destroy VM failed", "vm", dep.VMName, "err", err)
+			}
+		}
+		RemoveVMKey(dep.SSHKeyPath)
+		now := time.Now()
+		dep.Status = model.StatusDestroyed
+		dep.DestroyedAt = &now
+		dep.SSHKeyPath = ""
+		dep.VMIP = ""
+		dep.HealthURL = ""
+		d.DB.Save(dep)
+		d.Events.Emit(EventEnvDestroyed, &project.ID, &dep.ID, "项目删除，环境已回收",
+			map[string]any{"vm": dep.VMName, "ref": dep.RefKey})
+	}
 }

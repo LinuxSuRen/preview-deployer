@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -119,7 +120,17 @@ func (h *Handler) DestroyDeployment(c *gin.Context) {
 	}
 	var project model.Project
 	if err := h.DB.First(&project, dep.ProjectID).Error; err != nil {
-		fail(c, http.StatusNotFound, "not_found", "项目不存在")
+		// The project was deleted while the deployment row survived. There is no
+		// target left to destroy the VM with, so mark the record instead of
+		// answering 404 while the UI keeps showing it as running.
+		now := time.Now()
+		dep.Status = model.StatusDestroyed
+		dep.DestroyedAt = &now
+		dep.SSHKeyPath = ""
+		dep.VMIP = ""
+		dep.HealthURL = ""
+		h.DB.Save(&dep)
+		c.JSON(http.StatusAccepted, gin.H{"data": gin.H{"accepted": true, "note": "项目已删除，仅清理了记录"}})
 		return
 	}
 	go h.Deployer.Destroy(backgroundContext(), &project, service.PREvent{Number: dep.PRNumber}, "管理员手动回收")
