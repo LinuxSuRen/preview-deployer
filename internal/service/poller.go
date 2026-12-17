@@ -159,6 +159,19 @@ func (p *Poller) finish(err error) {
 	p.statusMu.Unlock()
 }
 
+// deployModeMatches reports whether a deployment was provisioned for the
+// project's current deploy mode. A compose environment has no agent token; an
+// agent environment always has one.
+func deployModeMatches(project *model.Project, dep *model.Deployment) bool {
+	if dep == nil {
+		return true
+	}
+	if project.DeployMode == model.DeployModeAgent {
+		return dep.AgentToken != ""
+	}
+	return dep.AgentToken == ""
+}
+
 // recoverStale fails deployments that have been in an in-flight state far longer
 // than a deploy can legitimately take. They are usually the remains of a control
 // plane restart in the middle of provisioning.
@@ -206,6 +219,12 @@ func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) e
 			HeadRef: pr.Head.Ref, HeadRepo: forkRepo(project.RepoFullName, pr.Head.Repo.FullName),
 			RepoFullName: project.RepoFullName}
 		dep := activeDeploymentByRef(p.DB, project.ID, ev.RefKey())
+		if dep != nil && !isInFlight(dep.Status) && !deployModeMatches(project, dep) {
+			logger.Info("poll: deploy mode changed, rebuilding", "repo", project.RepoFullName,
+				"pr", pr.Number, "mode", project.DeployMode)
+			p.Deployer.Apply(ctx, project, ev)
+			continue
+		}
 		switch decidePollAction(dep, pr.Head.SHA, satisfied) {
 		case pollDeploy:
 			logger.Info("poll: deploying", "repo", project.RepoFullName, "pr", pr.Number,
@@ -239,6 +258,12 @@ func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) e
 		}
 		ev.HeadSHA = sha
 		dep := activeDeploymentByRef(p.DB, project.ID, ev.RefKey())
+		if dep != nil && !isInFlight(dep.Status) && !deployModeMatches(project, dep) {
+			logger.Info("poll: deploy mode changed, rebuilding branch", "repo", project.RepoFullName,
+				"branch", branch, "mode", project.DeployMode)
+			p.Deployer.Apply(ctx, project, ev)
+			continue
+		}
 		if decidePollAction(dep, sha, true) == pollDeploy {
 			logger.Info("poll: deploying branch", "repo", project.RepoFullName,
 				"branch", branch, "sha", shortSHA(sha))

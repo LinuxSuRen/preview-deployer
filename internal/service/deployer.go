@@ -109,7 +109,7 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	// Agent mode redeploys in place: the VM is already running the agent, so a
 	// manual redeploy only needs a new revision instead of a new machine.
 	if ev.Force && project.DeployMode == model.DeployModeAgent &&
-		dep != nil && dep.VMName != "" && dep.VMIP != "" &&
+		dep != nil && dep.AgentToken != "" && dep.VMName != "" && dep.VMIP != "" &&
 		dep.Status != model.StatusDestroyed && dep.Status != model.StatusDestroying {
 		d.RepublishAgent(project, dep, ev)
 		return
