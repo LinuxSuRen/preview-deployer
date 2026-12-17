@@ -57,7 +57,7 @@ func TestAptMirrorBlock(t *testing.T) {
 func TestCloudInitUsesEnvironmentKeyAndRebuildsIdentity(t *testing.T) {
 	d := &Deployer{Cfg: &config.Config{}}
 	pub := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITESTKEY preview-deployer"
-	userData, metaData, err := d.cloudInit("demo-pr-7", pub, nil)
+	userData, metaData, err := d.cloudInit("demo-pr-7", pub, nil, &model.Project{})
 	if err != nil {
 		t.Fatalf("cloudInit: %v", err)
 	}
@@ -220,5 +220,47 @@ func TestComposeFileFallbackFailureMentionsBoth(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "回退到分支 feat/x") {
 		t.Fatalf("error should mention the failed fallback: %v", err)
+	}
+}
+
+func TestCloudInitInjectsProxy(t *testing.T) {
+	d := &Deployer{Cfg: &config.Config{}}
+	project := &model.Project{HTTPProxy: "http://proxy.lan:3128", NoProxy: "localhost,10.0.0.0/8"}
+	userData, _, err := d.cloudInit("demo-pr-8", "ssh-ed25519 AAAA test", nil, project)
+	if err != nil {
+		t.Fatalf("cloudInit: %v", err)
+	}
+	for _, want := range []string{
+		"/etc/profile.d/99-preview-proxy.sh",
+		"export HTTP_PROXY=http://proxy.lan:3128",
+		"/etc/systemd/system/docker.service.d/http-proxy.conf",
+		`Environment="HTTPS_PROXY=http://proxy.lan:3128"`,
+		`Environment="NO_PROXY=localhost,10.0.0.0/8"`,
+		"/etc/apt/apt.conf.d/99preview-proxy",
+		"systemctl restart docker",
+	} {
+		if !strings.Contains(userData, want) {
+			t.Fatalf("cloud-init missing %q", want)
+		}
+	}
+}
+
+func TestCloudInitWithoutProxyHasNoProxyFiles(t *testing.T) {
+	d := &Deployer{Cfg: &config.Config{}}
+	userData, _, err := d.cloudInit("demo-pr-9", "ssh-ed25519 AAAA test", nil, &model.Project{})
+	if err != nil {
+		t.Fatalf("cloudInit: %v", err)
+	}
+	if strings.Contains(userData, "99-preview-proxy") || strings.Contains(userData, "HTTP_PROXY") {
+		t.Fatal("a project without proxy must not render proxy configuration")
+	}
+}
+
+func TestDesiredFingerprintCoversProxy(t *testing.T) {
+	state := &DesiredState{Compose: "services: {}", Env: map[string]string{}}
+	state.Fingerprint = desiredFingerprint(state)
+	state.Proxy = &ProxyConfig{HTTP: "http://proxy.lan:3128"}
+	if desiredFingerprint(state) == state.Fingerprint {
+		t.Fatal("adding a proxy must change the fingerprint")
 	}
 }

@@ -29,6 +29,8 @@ export interface Project {
   deploy_mode: string
   compose_file: string
   image_tag_template: string
+  http_proxy: string
+  no_proxy: string
   registry_host: string
   registry_user: string
   registry_configured: boolean

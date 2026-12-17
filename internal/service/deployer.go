@@ -175,7 +175,7 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 		install = &agentInstall{ServerURL: d.Cfg.AgentServerURL, Token: token, VMName: vmName}
 	}
 
-	userData, metaData, err := d.cloudInit(vmName, pubKey, install)
+	userData, metaData, err := d.cloudInit(vmName, pubKey, install, project)
 	if err != nil {
 		d.failDeploy(project, dep, nil, fmt.Errorf("build cloud-init: %w", err))
 		return
@@ -329,7 +329,7 @@ func (d *Deployer) registryLogin(project *model.Project, conn provider.SSHConn) 
 	if err != nil {
 		return fmt.Errorf("解密镜像仓库凭据失败: %w", err)
 	}
-	cmd := fmt.Sprintf("docker login %s --username %s --password-stdin",
+	cmd := proxyEnvPrefix(project) + fmt.Sprintf("docker login %s --username %s --password-stdin",
 		shellQuote(project.RegistryHost), shellQuote(project.RegistryUser))
 	if out, err := conn.RunInput(cmd, password+"\n"); err != nil {
 		return fmt.Errorf("docker login %s: %w: %s", project.RegistryHost, err, strings.TrimSpace(out))
@@ -369,7 +369,7 @@ func sanitizeImageTag(value string) string {
 // of that environment's own keypair. agent is non-nil when the project deploys
 // through the in-VM agent, which then also pulls its binary from the control
 // plane and runs as a systemd unit.
-func (d *Deployer) cloudInit(vmName, pubKey string, agent *agentInstall) (string, string, error) {
+func (d *Deployer) cloudInit(vmName, pubKey string, agent *agentInstall, project *model.Project) (string, string, error) {
 	userData := fmt.Sprintf(`#cloud-config
 hostname: %s
 users:
@@ -389,7 +389,7 @@ write_files:
     permissions: '0600'
     content: |
       %s
-%s
+%s%s
 bootcmd:
   # A cloned image carries the machine-id of the image it was built from, so
   # every clone presents the same DHCP DUID and they fight over one lease.
@@ -407,10 +407,75 @@ packages:
   - docker-compose-v2
 runcmd:
   - systemctl enable --now docker
-%s
-`, vmName, pubKey, pubKey, agent.writeFiles(), aptMirrorBlock(d.Cfg.APTMirror), agent.runCmd())
+%s%s
+`, vmName, pubKey, pubKey, agent.writeFiles(), proxyCloudInit(project), aptMirrorBlock(d.Cfg.APTMirror), agent.runCmd(), proxyCloudCommands(project))
 	metaData := fmt.Sprintf("instance-id: %s\nlocal-hostname: %s\n", vmName, vmName)
 	return userData, metaData, nil
+}
+
+// proxyEnabled reports whether a project configured an egress proxy.
+func proxyEnabled(project *model.Project) bool {
+	return project != nil && strings.TrimSpace(project.HTTPProxy) != ""
+}
+
+// proxyCloudInit renders the files that put the proxy into the VM: login shells,
+// apt and the docker daemon (which is what actually pulls images).
+func proxyCloudInit(project *model.Project) string {
+	if !proxyEnabled(project) {
+		return ""
+	}
+	proxy := strings.TrimSpace(project.HTTPProxy)
+	noProxy := strings.TrimSpace(project.NoProxy)
+	if noProxy == "" {
+		noProxy = "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12"
+	}
+	return fmt.Sprintf(`  - path: /etc/profile.d/99-preview-proxy.sh
+    owner: root:root
+    permissions: '0644'
+    content: |
+      export HTTP_PROXY=%[1]s
+      export HTTPS_PROXY=%[1]s
+      export http_proxy=%[1]s
+      export https_proxy=%[1]s
+      export NO_PROXY=%[2]s
+  - path: /etc/systemd/system/docker.service.d/http-proxy.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Service]
+      Environment="HTTP_PROXY=%[1]s"
+      Environment="HTTPS_PROXY=%[1]s"
+      Environment="NO_PROXY=%[2]s"
+  - path: /etc/apt/apt.conf.d/99preview-proxy
+    owner: root:root
+    permissions: '0644'
+    content: |
+      Acquire::http::Proxy "%[1]s";
+      Acquire::https::Proxy "%[1]s";
+`, proxy, noProxy)
+}
+
+// proxyCloudCommands reloads systemd and restarts docker so the drop-in applies.
+func proxyCloudCommands(project *model.Project) string {
+	if !proxyEnabled(project) {
+		return ""
+	}
+	return "  - systemctl daemon-reload\n  - systemctl restart docker || true\n"
+}
+
+// proxyEnvPrefix renders shell assignments for commands run over SSH: the docker
+// CLI (login, compose) needs the proxy in its own environment as well.
+func proxyEnvPrefix(project *model.Project) string {
+	if !proxyEnabled(project) {
+		return ""
+	}
+	proxy := shellQuote(strings.TrimSpace(project.HTTPProxy))
+	noProxy := shellQuote(strings.TrimSpace(project.NoProxy))
+	if strings.TrimSpace(project.NoProxy) == "" {
+		noProxy = shellQuote("localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12")
+	}
+	return fmt.Sprintf("HTTP_PROXY=%[1]s HTTPS_PROXY=%[1]s http_proxy=%[1]s https_proxy=%[1]s NO_PROXY=%[2]s ",
+		proxy, noProxy)
 }
 
 // aptMirrorBlock renders the cloud-init apt override. Empty input keeps the
@@ -516,7 +581,7 @@ func (d *Deployer) deployCompose(ctx context.Context, prov provider.Provider, pr
 	if !ready {
 		return errors.New("docker 未在预期时间内就绪，请确认云镜像可安装 docker.io")
 	}
-	cmd := "cd /opt/preview && docker compose up -d --remove-orphans 2>&1"
+	cmd := proxyEnvPrefix(project) + "cd /opt/preview && docker compose up -d --remove-orphans 2>&1"
 	if out, err := conn.Run(cmd); err != nil {
 		// Pull failures are the common case and compose reports them on stderr;
 		// add a one line status summary so the deployment error is actionable.

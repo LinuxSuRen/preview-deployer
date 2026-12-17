@@ -18,6 +18,8 @@ type projectRequest struct {
 	DeployMode       string `json:"deploy_mode"`
 	ComposeFile      string `json:"compose_file"`
 	ImageTagTemplate string `json:"image_tag_template"`
+	HTTPProxy        string `json:"http_proxy"`
+	NoProxy          string `json:"no_proxy"`
 	RegistryHost     string `json:"registry_host"`
 	RegistryUser     string `json:"registry_user"`
 	RegistryPassword string `json:"registry_password"`
@@ -76,6 +78,8 @@ func (h *Handler) CreateProject(c *gin.Context) {
 		TargetID: req.TargetID, DeployMode: defaultStr(req.DeployMode, model.DeployModeCompose),
 		ComposeFile:      defaultStr(req.ComposeFile, "docker-compose.yml"),
 		ImageTagTemplate: defaultStr(req.ImageTagTemplate, "pr-{number}-{sha}"),
+		HTTPProxy:        strings.TrimSpace(req.HTTPProxy),
+		NoProxy:          strings.TrimSpace(req.NoProxy),
 		RegistryHost:     strings.TrimSpace(req.RegistryHost),
 		RegistryUser:     strings.TrimSpace(req.RegistryUser),
 		RegistryPassword: sealed,
@@ -123,6 +127,8 @@ func (h *Handler) UpdateProject(c *gin.Context) {
 	// Credentials: host/user are replaced together with the (optional) password.
 	// An empty host clears the whole credential set; an empty password keeps the
 	// stored one so editing other fields never wipes the secret.
+	project.HTTPProxy = strings.TrimSpace(req.HTTPProxy)
+	project.NoProxy = strings.TrimSpace(req.NoProxy)
 	project.RegistryHost = strings.TrimSpace(req.RegistryHost)
 	project.RegistryUser = strings.TrimSpace(req.RegistryUser)
 	if project.RegistryHost == "" {

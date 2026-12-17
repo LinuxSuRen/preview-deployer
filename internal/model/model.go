@@ -99,6 +99,11 @@ type Project struct {
 	// A project may contain several images, so the deployer publishes the tag as
 	// PREVIEW_TAG instead of hard coding one image reference.
 	ImageTagTemplate string `gorm:"size:128;default:pr-{number}-{sha}" json:"image_tag_template"`
+	// HTTPProxy is handed to the VM (system env, docker daemon and agent) so
+	// images and compose services can reach the network behind a proxy.
+	HTTPProxy string `gorm:"size:255" json:"http_proxy"`
+	// NoProxy lists hosts that must bypass the proxy.
+	NoProxy string `gorm:"size:255" json:"no_proxy"`
 	// RegistryHost/User/Password let the VM pull from a private registry. The
 	// password is stored encrypted (see service.SealSecret) and never returned.
 	RegistryHost     string `gorm:"size:255" json:"registry_host"`

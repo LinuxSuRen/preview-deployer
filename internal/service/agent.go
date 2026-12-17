@@ -26,11 +26,19 @@ type DesiredState struct {
 	Port     int               `json:"port"`
 	Health   string            `json:"health_path"`
 	Registry *RegistryAuth     `json:"registry,omitempty"`
+	Proxy    *ProxyConfig      `json:"proxy,omitempty"`
 	Ref      string            `json:"ref,omitempty"`
 	// Fingerprint summarises everything the agent applies. The agent re-applies
 	// when it changes, even if the revision did not (registry credentials are
 	// project settings, not commits).
 	Fingerprint string `json:"fingerprint,omitempty"`
+}
+
+// ProxyConfig is the egress proxy a project configured; the agent exports it for
+// every docker command so pulls and builds go through it.
+type ProxyConfig struct {
+	HTTP    string `json:"http"`
+	NoProxy string `json:"no_proxy,omitempty"`
 }
 
 // RegistryAuth lets the agent log in to a private registry before pulling.
@@ -79,6 +87,9 @@ func (d *Deployer) DesiredState(project *model.Project, dep *model.Deployment) (
 			state.Env[key] = value
 		}
 	}
+	if proxyEnabled(project) {
+		state.Proxy = &ProxyConfig{HTTP: strings.TrimSpace(project.HTTPProxy), NoProxy: strings.TrimSpace(project.NoProxy)}
+	}
 	state.Fingerprint = desiredFingerprint(state)
 	if project.RegistryHost != "" && project.RegistryUser != "" && project.RegistryPassword != "" {
 		password, err := OpenSecret(d.Cfg.JWTSecret, project.RegistryPassword)
@@ -106,6 +117,12 @@ func desiredFingerprint(state *DesiredState) string {
 		b.WriteString(key)
 		b.WriteString("=")
 		b.WriteString(state.Env[key])
+	}
+	if state.Proxy != nil {
+		b.WriteString("\nproxy=")
+		b.WriteString(state.Proxy.HTTP)
+		b.WriteString("/")
+		b.WriteString(state.Proxy.NoProxy)
 	}
 	if state.Registry != nil {
 		b.WriteString("\nregistry=")

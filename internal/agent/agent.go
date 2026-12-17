@@ -42,9 +42,16 @@ type DesiredState struct {
 	Health   string            `json:"health_path"`
 	Ref      string            `json:"ref"`
 	Registry *RegistryAuth     `json:"registry"`
+	Proxy    *ProxyConfig      `json:"proxy,omitempty"`
 	// Fingerprint changes whenever what should run changes, including project
 	// settings such as registry credentials that are not part of a commit.
 	Fingerprint string `json:"fingerprint"`
+}
+
+// ProxyConfig is the egress proxy a project configured.
+type ProxyConfig struct {
+	HTTP    string `json:"http"`
+	NoProxy string `json:"no_proxy"`
 }
 
 // RegistryAuth lets the agent log in before pulling.
@@ -278,7 +285,21 @@ func shouldApply(desired *DesiredState, applied int, fingerprint string) bool {
 func (a *Agent) commandEnv() []string {
 	dir := filepath.Join(a.cfg.WorkDir, ".docker")
 	_ = os.MkdirAll(dir, 0o700)
-	return append(os.Environ(), "DOCKER_CONFIG="+dir)
+	env := append(os.Environ(), "DOCKER_CONFIG="+dir)
+	a.mu.RLock()
+	proxy := a.desired
+	a.mu.RUnlock()
+	if proxy != nil && proxy.Proxy != nil && proxy.Proxy.HTTP != "" {
+		noProxy := proxy.Proxy.NoProxy
+		if noProxy == "" {
+			noProxy = "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12"
+		}
+		env = append(env,
+			"HTTP_PROXY="+proxy.Proxy.HTTP, "HTTPS_PROXY="+proxy.Proxy.HTTP,
+			"http_proxy="+proxy.Proxy.HTTP, "https_proxy="+proxy.Proxy.HTTP,
+			"NO_PROXY="+noProxy, "no_proxy="+noProxy)
+	}
+	return env
 }
 
 // Containers returns `docker compose ps` output for the status page.

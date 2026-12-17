@@ -18,6 +18,8 @@ const form = reactive({
   deploy_mode: props.project?.deploy_mode ?? 'compose',
   compose_file: props.project?.compose_file ?? 'docker-compose.yml',
   image_tag_template: props.project?.image_tag_template ?? 'pr-{number}-{sha}',
+  http_proxy: props.project?.http_proxy ?? '',
+  no_proxy: props.project?.no_proxy ?? '',
   registry_host: props.project?.registry_host ?? '',
   registry_user: props.project?.registry_user ?? '',
   registry_password: '',
@@ -101,6 +103,20 @@ onMounted(loadTargets)
             可用占位符：{number}、{sha}、{branch}、{ref}；另有 PREVIEW_SHA / PREVIEW_SHORT_SHA /
             PREVIEW_BRANCH / PREVIEW_PR / PREVIEW_REF / PREVIEW_REGISTRY 可直接使用。
           </span>
+        </el-form-item>
+        <el-form-item label="HTTP 代理">
+          <div style="width: 100%">
+            <el-input v-model="form.http_proxy" placeholder="http://proxy.example.com:3128（留空表示不使用代理）" />
+            <el-input
+              v-model="form.no_proxy"
+              placeholder="不走代理的地址，逗号分隔，留空使用默认内网段"
+              style="margin-top: 8px"
+            />
+            <span class="muted">
+              会写入虚拟机：登录 shell 环境、apt，以及 <span class="mono">docker.service</span> 的
+              drop-in（拉镜像走代理）；agent 模式也会把它注入自己的 docker 命令。
+            </span>
+          </div>
         </el-form-item>
         <el-form-item label="镜像认证">
           <div style="width: 100%">
