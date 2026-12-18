@@ -85,8 +85,11 @@ func (h *Handler) DeploymentTerminal(c *gin.Context) {
 		return
 	}
 
-	rows := queryInt(c, "rows", 40)
-	cols := queryInt(c, "cols", 120)
+	// A browser may report a not-yet-laid-out terminal (FitAddon clamps to as
+	// little as 2x1). A tiny pty makes full-screen programs like vim appear hung,
+	// so keep the size inside something usable.
+	rows := clamp(queryInt(c, "rows", 40), 5, 200)
+	cols := clamp(queryInt(c, "cols", 120), 20, 500)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	shell, err := h.Deployer.OpenShell(ctx, &project, &dep, "xterm-256color", rows, cols)
 	cancel()
@@ -163,6 +166,17 @@ func (h *Handler) terminalUser(c *gin.Context) *model.User {
 		return nil
 	}
 	return &user
+}
+
+// clamp keeps value inside [min, max].
+func clamp(value, min, max int) int {
+	if value < min {
+		return min
+	}
+	if value > max {
+		return max
+	}
+	return value
 }
 
 func queryInt(c *gin.Context, key string, def int) int {

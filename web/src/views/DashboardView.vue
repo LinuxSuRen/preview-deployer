@@ -24,6 +24,14 @@ const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
 
+const logsOpen = ref(false)
+const logsTitle = ref('')
+const logsText = ref('')
+const logsLoading = ref(false)
+const logsAuto = ref(true)
+const logsDeployment = ref<number | null>(null)
+let logsTimer: number | null = null
+
 const terminalOpen = ref(false)
 const terminalFullscreen = ref(false)
 const terminalMinimized = ref(false)
@@ -170,6 +178,9 @@ async function runAction(command: string, row: Deployment): Promise<void> {
     case 'key':
       await downloadKey(row)
       break
+    case 'logs':
+      await openLogs(row)
+      break
     case 'agent':
       if (row.vm_ip) window.open(`http://${row.vm_ip}:8099`, '_blank', 'noreferrer')
       break
@@ -220,6 +231,48 @@ async function downloadKey(row: Deployment): Promise<void> {
 
 // openTerminal connects an xterm.js instance to the WebSocket shell, which logs
 // in with the environment's own key.
+// 终端尺寸兜底：对话框刚展开时容器可能还没有宽度，FitAddon 最小会算出 2x1，
+// 那样的 pty 会让 vim 这类全屏程序看起来卡死。
+const MIN_COLS = 20
+const MIN_ROWS = 5
+const FALLBACK_COLS = 120
+const FALLBACK_ROWS = 40
+
+function safeTerminalSize(): { cols: number; rows: number } {
+  const cols = term?.cols ?? FALLBACK_COLS
+  const rows = term?.rows ?? FALLBACK_ROWS
+  if (cols < MIN_COLS || rows < MIN_ROWS) {
+    return { cols: FALLBACK_COLS, rows: FALLBACK_ROWS }
+  }
+  return { cols, rows }
+}
+
+function sendTerminalResize(): void {
+  if (socket?.readyState !== WebSocket.OPEN) {
+    return
+  }
+  const { cols, rows } = safeTerminalSize()
+  socket.send(JSON.stringify({ type: 'resize', rows, cols }))
+}
+
+// 等对话框真正完成布局再 fit（Element Plus 打开动画结束会触发 opened）。
+function fitTerminalSoon(): void {
+  requestAnimationFrame(() => {
+    setTimeout(() => {
+      fit?.fit()
+      sendTerminalResize()
+    }, 60)
+  })
+}
+
+function onWindowResize(): void {
+  if (!terminalOpen.value) {
+    return
+  }
+  fit?.fit()
+  sendTerminalResize()
+}
+
 async function openTerminal(row: Deployment): Promise<void> {
   terminalTitle.value = `SSH 终端 · ${row.repo_full_name || ''} #${row.pr_number}`
   terminalOpen.value = true
@@ -233,13 +286,19 @@ async function openTerminal(row: Deployment): Promise<void> {
   term.open(terminalEl.value)
   fit.fit()
 
+  const { cols, rows } = safeTerminalSize()
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const token = encodeURIComponent(getToken())
   socket = new WebSocket(
-    `${proto}://${window.location.host}/api/v1/deployments/${row.id}/terminal?token=${token}&cols=${term.cols}&rows=${term.rows}`,
+    `${proto}://${window.location.host}/api/v1/deployments/${row.id}/terminal?token=${token}&cols=${cols}&rows=${rows}`,
   )
   socket.binaryType = 'arraybuffer'
-  socket.onopen = () => fit?.fit()
+  socket.onopen = () => {
+    fit?.fit()
+    // 以打开后的真实尺寸为准再校正一次，避免 URL 里的初始值偏小。
+    sendTerminalResize()
+    term?.focus()
+  }
   socket.onmessage = (event) => term?.write(new Uint8Array(event.data as ArrayBuffer))
   socket.onclose = () => term?.writeln('\r\n\x1b[33m[连接已关闭]\x1b[0m')
   socket.onerror = () => term?.writeln('\r\n\x1b[31m[连接失败]\x1b[0m')
@@ -247,11 +306,17 @@ async function openTerminal(row: Deployment): Promise<void> {
   term.onData((data) => {
     if (socket?.readyState === WebSocket.OPEN) socket.send(data)
   })
-  term.onResize(({ cols, rows }) => {
+  term.onResize(({ cols: nextCols, rows: nextRows }) => {
+    // 太小就不上报，避免把 pty 缩成不可用的尺寸。
+    if (nextCols < MIN_COLS || nextRows < MIN_ROWS) {
+      return
+    }
     if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: 'resize', rows, cols }))
+      socket.send(JSON.stringify({ type: 'resize', rows: nextRows, cols: nextCols }))
     }
   })
+  fitTerminalSoon()
+  window.addEventListener('resize', onWindowResize)
 }
 
 // The dialog chrome (drag, maximize, minimize) only affects the window: the
@@ -285,12 +350,67 @@ function hideTerminal(): void {
   closeTerminal()
 }
 
+function onTerminalOpened(): void {
+  fitTerminalSoon()
+  term?.focus()
+}
+
 function closeTerminal(): void {
+  window.removeEventListener('resize', onWindowResize)
   socket?.close()
   socket = null
   term?.dispose()
   term = null
   fit = null
+}
+
+async function loadLogs(): Promise<void> {
+  if (logsDeployment.value === null) {
+    return
+  }
+  logsLoading.value = true
+  try {
+    const res = await api.deploymentLogs(logsDeployment.value, 300)
+    logsText.value = res.text || '(没有日志)'
+    if (res.truncated) {
+      logsText.value = '…（日志较长，只显示末尾部分）\n' + logsText.value
+    }
+  } catch (err) {
+    logsText.value = err instanceof ApiError ? err.message : '读取日志失败'
+  } finally {
+    logsLoading.value = false
+  }
+}
+
+function startLogsTimer(): void {
+  stopLogsTimer()
+  logsTimer = window.setInterval(() => {
+    if (logsAuto.value && !logsLoading.value) {
+      void loadLogs()
+    }
+  }, 2000)
+}
+
+function stopLogsTimer(): void {
+  if (logsTimer !== null) {
+    window.clearInterval(logsTimer)
+    logsTimer = null
+  }
+}
+
+async function openLogs(row: Deployment): Promise<void> {
+  logsDeployment.value = row.id
+  logsTitle.value = `部署 #${row.id} · ${row.repo_full_name || ''} #${row.pr_number} 日志`
+  logsText.value = ''
+  logsOpen.value = true
+  await loadLogs()
+  startLogsTimer()
+}
+
+function closeLogs(): void {
+  stopLogsTimer()
+  logsOpen.value = false
+  logsDeployment.value = null
 }
 
 // commitURL links a deployment to the commit it was built from, so clicking the
@@ -494,6 +614,7 @@ onUnmounted(() => {
                   <el-dropdown-item command="redeploy" :disabled="!canRedeploy(row)">重新部署</el-dropdown-item>
                   <el-dropdown-item command="rebuild" :disabled="!canRebuild(row)">重建虚拟机</el-dropdown-item>
                   <el-dropdown-item command="key" :disabled="!row.has_key">下载密钥</el-dropdown-item>
+                  <el-dropdown-item command="logs" :disabled="!row.vm_ip || !row.has_key">查看日志</el-dropdown-item>
                   <el-dropdown-item command="agent" :disabled="!row.agent_phase || !row.vm_ip">Agent 状态页</el-dropdown-item>
                   <el-dropdown-item command="destroy" :disabled="row.status === 'destroyed'" divided>销毁</el-dropdown-item>
                 </el-dropdown-menu>
@@ -517,6 +638,18 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <el-dialog v-model="logsOpen" :title="logsTitle" width="880px" @close="closeLogs">
+      <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px">
+        <el-button size="small" :loading="logsLoading" @click="loadLogs">刷新</el-button>
+        <el-switch v-model="logsAuto" active-text="自动刷新（2 秒）" />
+        <span class="muted">只读，来自虚拟机内的 agent.log 与 docker compose logs</span>
+      </div>
+      <pre class="log-view">{{ logsText }}</pre>
+      <template #footer>
+        <el-button @click="closeLogs">关闭</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="errorDialog" :title="errorTitle" width="720px">
       <pre class="error-full">{{ errorText }}</pre>
       <template #footer>
@@ -533,6 +666,7 @@ onUnmounted(() => {
       :show-close="false"
       :close-on-click-modal="false"
       class="terminal-dialog"
+      @opened="onTerminalOpened"
       @close="onTerminalClose"
     >
       <template #header>

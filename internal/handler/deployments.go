@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/LinuxSuRen/preview-deployer/internal/logger"
 	"github.com/LinuxSuRen/preview-deployer/internal/model"
 	"github.com/LinuxSuRen/preview-deployer/internal/service"
 )
@@ -46,6 +48,37 @@ func (h *Handler) ListDeployments(c *gin.Context) {
 	var items []model.Deployment
 	q.Order("id desc").Offset((page - 1) * size).Limit(size).Find(&items)
 	paged(c, h.deploymentItems(items), total, page, size)
+}
+
+// DeploymentLogs returns the deployment's log collected from the VM.
+func (h *Handler) DeploymentLogs(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	var dep model.Deployment
+	if err := h.DB.First(&dep, id).Error; err != nil {
+		fail(c, http.StatusNotFound, "not_found", "部署不存在")
+		return
+	}
+	var project model.Project
+	if err := h.DB.First(&project, dep.ProjectID).Error; err != nil {
+		fail(c, http.StatusNotFound, "not_found", "项目不存在")
+		return
+	}
+	if !service.TerminalReady(&dep) {
+		fail(c, http.StatusConflict, "not_ready", "该环境没有可登录的虚拟机，暂时看不到日志")
+		return
+	}
+	ctx, cancel := context.WithTimeout(backgroundContext(), 40*time.Second)
+	defer cancel()
+	text, truncated, err := h.Deployer.DeploymentLogs(ctx, &project, &dep, queryInt(c, "tail", 200))
+	if err != nil {
+		logger.Warn("read deployment logs failed", "deployment", dep.ID, "err", err)
+		fail(c, http.StatusBadGateway, "logs_failed", "读取日志失败，请稍后重试")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"text": text, "truncated": truncated}})
 }
 
 // GetDeployment returns one environment.
