@@ -115,4 +115,13 @@ export interface PollerStatus {
   outbound_proxy: string
   outbound_proxy_set: boolean
   outbound_no_proxy: string
+  oidc_enabled: boolean
+  oidc_issuer: string
+  oidc_client_id: string
+  oidc_redirect_url: string
+  oidc_admin_groups: string
+  oidc_default_role: string
+  oidc_secret_set: boolean
+  oidc_insecure_skip_verify: boolean
+  oidc_ca_pem: string
 }

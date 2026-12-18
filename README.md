@@ -25,6 +25,7 @@
 | 虚拟机提供方 | `libvirt` 实现，位于 `provider.Provider` 接口之后，可扩展到其他系统 |
 | 自动就绪 | 新增项目即开始监听，Webhook 地址与密钥在界面上一键复制 |
 | 控制面出站代理 | 设置页配置控制面自己的 HTTP 代理（GitHub/源码包/webhook），带「测试连接」；虚拟机仍用项目代理 |
+| 统一登录 | 可接入 OIDC 门户（home-gate 方式）：PKCE 授权码 + groups 角色映射，支持自签名证书（自定义 CA 或跳过校验） |
 | 镜像缓存 | 设置页一键启停本机 `registry:2` pull-through 缓存，并写入虚拟机的 docker daemon（多机共用同一份层缓存） |
 | 应用地址 | 项目可分别配置「应用端口/路径」，列表展示应用地址，健康检查地址作为提示 |
 | Tag 变量名 | 渲染的 tag 注入到项目指定的环境变量（默认 `IMAGE_TAG`，`PREVIEW_TAG` 始终可用） |

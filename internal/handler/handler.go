@@ -4,6 +4,7 @@ package handler
 import (
 	"net/http"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -21,12 +22,17 @@ type Handler struct {
 	Poller   *service.Poller
 	// Watcher feeds the SSE stream of deployment changes.
 	Watcher *deploymentWatcher
+	// oidc is rebuilt whenever the settings page saves the portal login, so
+	// enabling or changing it does not need a restart.
+	oidc atomic.Pointer[service.OIDCProvider]
 }
 
 // New builds the handler set.
 func New(db *gorm.DB, cfg *config.Config, d *service.Deployer, e *service.Events, p *service.Poller) *Handler {
-	return &Handler{DB: db, Cfg: cfg, Deployer: d, Events: e, Poller: p,
+	h := &Handler{DB: db, Cfg: cfg, Deployer: d, Events: e, Poller: p,
 		Watcher: newDeploymentWatcher(db)}
+	h.oidc.Store(service.NewOIDCProviderFromSettings(db, cfg))
+	return h
 }
 
 func fail(c *gin.Context, status int, code, msg string) {
@@ -56,4 +62,12 @@ func idParam(c *gin.Context) (uint, bool) {
 		return 0, false
 	}
 	return uint(id), true
+}
+
+// OIDC returns the current portal login provider, or nil when it is disabled.
+func (h *Handler) OIDC() *service.OIDCProvider { return h.oidc.Load() }
+
+// ReloadOIDC rebuilds the provider from the stored settings.
+func (h *Handler) ReloadOIDC() {
+	h.oidc.Store(service.NewOIDCProviderFromSettings(h.DB, h.Cfg))
 }

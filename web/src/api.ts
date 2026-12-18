@@ -87,6 +87,7 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ username, password }) },
     ),
   me: () => request<{ id: number; username: string; role: 'admin' | 'user' }>('/auth/me'),
+  oidcStatus: () => request<{ enabled: boolean; issuer?: string }>('/auth/oidc/status'),
   changePassword: (oldPassword: string, newPassword: string) =>
     request('/auth/password', {
       method: 'PUT',
@@ -145,6 +146,22 @@ export const api = {
     request<PollerStatus>('/settings', {
       method: 'PUT',
       body: JSON.stringify({ outbound_proxy: proxy, outbound_no_proxy: noProxy }),
+    }),
+  saveOIDC: (payload: {
+    oidc_issuer: string
+    oidc_client_id: string
+    oidc_client_secret?: string
+    oidc_redirect_url: string
+    oidc_admin_groups: string
+    oidc_default_role: string
+    oidc_insecure_skip_verify?: boolean
+    oidc_ca_pem?: string
+  }) =>
+    request<PollerStatus>('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+  testOIDC: () =>
+    request<{ ok: boolean; error?: string }>('/settings/oidc-test', {
+      method: 'POST',
+      body: JSON.stringify({}),
     }),
   testOutboundProxy: () =>
     request<{ ok: boolean; status?: number; ms: number; error?: string }>('/settings/proxy-test', {

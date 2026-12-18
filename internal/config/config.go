@@ -21,6 +21,19 @@ type Config struct {
 	GitHubToken   string
 	GitHubAPIBase string
 	AdminUsername string
+	// OIDC lets users sign in through an external identity provider (home-gate
+	// style): issuer discovery, authorization code + PKCE, groups claim.
+	OIDCIssuer       string
+	OIDCClientID     string
+	OIDCClientSecret string
+	OIDCRedirectURL  string
+	OIDCAdminGroups  string
+	OIDCDefaultRole  string
+	// OIDCInsecureSkipVerify accepts a self-signed provider certificate. It
+	// disables man-in-the-middle protection, so it is an explicit opt-in.
+	OIDCInsecureSkipVerify bool
+	// OIDCCAPEM is a PEM bundle the provider certificate is checked against.
+	OIDCCAPEM string
 	// SSHKeyPath is the default private key used to reach libvirt hosts and VMs.
 	SSHKeyPath string
 	// DeployTimeout bounds a single provision+deploy cycle.
@@ -50,20 +63,28 @@ type Config struct {
 // Load builds the configuration, creating the data directory when missing.
 func Load() (*Config, error) {
 	c := &Config{
-		HTTPAddr:        env("HTTP_ADDR", ":8020"),
-		DataDir:         env("DATA_DIR", "data"),
-		GitHubToken:     os.Getenv("GITHUB_TOKEN"),
-		GitHubAPIBase:   env("GITHUB_API_BASE", "https://api.github.com"),
-		AdminUsername:   env("ADMIN_USERNAME", "admin"),
-		SSHKeyPath:      os.Getenv("VM_SSH_KEY_PATH"),
-		JWTExpire:       envDuration("JWT_EXPIRE", 12*time.Hour),
-		DeployTimeout:   envDuration("DEPLOY_TIMEOUT", 20*time.Minute),
-		HealthTimeout:   envDuration("HEALTH_TIMEOUT", 5*time.Minute),
-		ImageCacheAddr:  env("IMAGE_CACHE_ADDR", "192.168.122.1:5000"),
-		ImageCacheProxy: os.Getenv("IMAGE_CACHE_PROXY"),
-		APTMirror:       os.Getenv("APT_MIRROR"),
-		AgentServerURL:  strings.TrimRight(os.Getenv("AGENT_SERVER_URL"), "/"),
-		PollInterval:    envDuration("POLL_INTERVAL", 0),
+		HTTPAddr:               env("HTTP_ADDR", ":8020"),
+		DataDir:                env("DATA_DIR", "data"),
+		GitHubToken:            os.Getenv("GITHUB_TOKEN"),
+		GitHubAPIBase:          env("GITHUB_API_BASE", "https://api.github.com"),
+		AdminUsername:          env("ADMIN_USERNAME", "admin"),
+		OIDCIssuer:             strings.TrimRight(os.Getenv("OIDC_ISSUER"), "/"),
+		OIDCClientID:           os.Getenv("OIDC_CLIENT_ID"),
+		OIDCClientSecret:       os.Getenv("OIDC_CLIENT_SECRET"),
+		OIDCRedirectURL:        os.Getenv("OIDC_REDIRECT_URL"),
+		OIDCAdminGroups:        env("OIDC_ADMIN_GROUPS", "admin"),
+		OIDCDefaultRole:        env("OIDC_DEFAULT_ROLE", "user"),
+		OIDCInsecureSkipVerify: env("OIDC_INSECURE_SKIP_VERIFY", "false") == "true",
+		OIDCCAPEM:              os.Getenv("OIDC_CA_PEM"),
+		SSHKeyPath:             os.Getenv("VM_SSH_KEY_PATH"),
+		JWTExpire:              envDuration("JWT_EXPIRE", 12*time.Hour),
+		DeployTimeout:          envDuration("DEPLOY_TIMEOUT", 20*time.Minute),
+		HealthTimeout:          envDuration("HEALTH_TIMEOUT", 5*time.Minute),
+		ImageCacheAddr:         env("IMAGE_CACHE_ADDR", "192.168.122.1:5000"),
+		ImageCacheProxy:        os.Getenv("IMAGE_CACHE_PROXY"),
+		APTMirror:              os.Getenv("APT_MIRROR"),
+		AgentServerURL:         strings.TrimRight(os.Getenv("AGENT_SERVER_URL"), "/"),
+		PollInterval:           envDuration("POLL_INTERVAL", 0),
 	}
 	if err := os.MkdirAll(c.DataDir, 0o750); err != nil {
 		return nil, err
