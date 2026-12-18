@@ -87,6 +87,7 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ username, password }) },
     ),
   me: () => request<{ id: number; username: string; role: 'admin' | 'user' }>('/auth/me'),
+  oidcStatus: () => request<{ enabled: boolean; issuer?: string }>('/auth/oidc/status'),
   changePassword: (oldPassword: string, newPassword: string) =>
     request('/auth/password', {
       method: 'PUT',

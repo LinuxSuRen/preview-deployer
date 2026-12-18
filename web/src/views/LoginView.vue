@@ -1,11 +1,32 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { login } from '@/auth'
-import { ApiError } from '@/api'
+import { ApiError, api } from '@/api'
 
 const form = reactive({ username: '', password: '' })
 const loading = ref(false)
+const oidcEnabled = ref(false)
+const oidcIssuer = ref('')
+
+onMounted(async () => {
+  const errText = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('error')
+  if (errText) {
+    ElMessage.error(errText)
+    window.history.replaceState(null, '', window.location.pathname)
+  }
+  try {
+    const status = await api.oidcStatus()
+    oidcEnabled.value = status.enabled
+    oidcIssuer.value = status.issuer ?? ''
+  } catch {
+    oidcEnabled.value = false
+  }
+})
+
+function loginWithPortal(): void {
+  window.location.href = '/api/v1/auth/oidc/login'
+}
 
 async function submit(): Promise<void> {
   if (!form.username || !form.password) {
@@ -38,6 +59,13 @@ async function submit(): Promise<void> {
         </el-form-item>
         <el-button type="primary" style="width: 100%" :loading="loading" @click="submit">登录</el-button>
       </el-form>
+      <template v-if="oidcEnabled">
+        <el-divider>或</el-divider>
+        <el-button style="width: 100%" @click="loginWithPortal">使用门户登录</el-button>
+        <p class="muted" style="margin: 8px 0 0; text-align: center">
+          通过统一身份门户 <span class="mono">{{ oidcIssuer }}</span> 单点登录
+        </p>
+      </template>
     </div>
   </div>
 </template>

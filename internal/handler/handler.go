@@ -21,12 +21,14 @@ type Handler struct {
 	Poller   *service.Poller
 	// Watcher feeds the SSE stream of deployment changes.
 	Watcher *deploymentWatcher
+	// OIDC is nil unless a portal login was configured.
+	OIDC *service.OIDCProvider
 }
 
 // New builds the handler set.
 func New(db *gorm.DB, cfg *config.Config, d *service.Deployer, e *service.Events, p *service.Poller) *Handler {
 	return &Handler{DB: db, Cfg: cfg, Deployer: d, Events: e, Poller: p,
-		Watcher: newDeploymentWatcher(db)}
+		Watcher: newDeploymentWatcher(db), OIDC: service.NewOIDCProvider(cfg)}
 }
 
 func fail(c *gin.Context, status int, code, msg string) {

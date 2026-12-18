@@ -25,6 +25,11 @@ func NewRouter(h *Handler, cfg *config.Config) *gin.Engine {
 	auth := &middleware.Auth{Secret: cfg.JWTSecret, DB: h.DB}
 	api := r.Group("/api/v1")
 	api.POST("/auth/login", h.Login)
+	// Portal login (home-gate style): the identity provider is external, the
+	// callback issues a normal local token.
+	api.GET("/auth/oidc/status", h.OIDCStatus)
+	api.GET("/auth/oidc/login", h.OIDCLogin)
+	api.GET("/auth/oidc/callback", h.OIDCCallback)
 	// The browser cannot set an Authorization header on a WebSocket handshake,
 	// so the terminal authenticates itself from the token query parameter.
 	api.GET("/deployments/:id/terminal", h.DeploymentTerminal)

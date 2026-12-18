@@ -56,12 +56,16 @@ const (
 
 // User is an operator of preview-deployer.
 type User struct {
-	ID           uint      `gorm:"primaryKey" json:"id"`
-	Username     string    `gorm:"uniqueIndex;size:64" json:"username"`
-	PasswordHash string    `json:"-"`
-	Role         string    `gorm:"size:16;default:user" json:"role"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID           uint   `gorm:"primaryKey" json:"id"`
+	Username     string `gorm:"uniqueIndex;size:64" json:"username"`
+	PasswordHash string `json:"-"`
+	// OIDCSubject is the provider's stable user id; Email is kept for display and
+	// for matching an account that was created locally first.
+	OIDCSubject string    `gorm:"size:191;index" json:"-"`
+	Email       string    `gorm:"size:191" json:"email"`
+	Role        string    `gorm:"size:16;default:user" json:"role"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // Target is a VM provider endpoint, e.g. a libvirt host reachable over SSH.
