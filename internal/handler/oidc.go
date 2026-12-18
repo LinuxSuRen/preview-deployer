@@ -17,18 +17,18 @@ import (
 
 // OIDCStatus tells the login page whether the portal login is available.
 func (h *Handler) OIDCStatus(c *gin.Context) {
-	if h.OIDC == nil {
+	if h.OIDC() == nil {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"enabled": false}})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": gin.H{"enabled": true, "issuer": h.OIDC.Issuer}})
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"enabled": true, "issuer": h.OIDC().Issuer}})
 }
 
 // OIDCLogin redirects the browser to the identity provider. The admin registers
 // this deployment there (home-gate: DCR with a redirect URI) and pastes the
 // issuer/client id/secret into OIDC_*; nothing else is shared.
 func (h *Handler) OIDCLogin(c *gin.Context) {
-	if h.OIDC == nil {
+	if h.OIDC() == nil {
 		fail(c, http.StatusNotFound, "disabled", "未启用统一登录")
 		return
 	}
@@ -36,7 +36,7 @@ func (h *Handler) OIDCLogin(c *gin.Context) {
 	redirectURL := h.oidcRedirectURL(c)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 	defer cancel()
-	target, err := h.OIDC.Begin(ctx, redirectURL, next)
+	target, err := h.OIDC().Begin(ctx, redirectURL, next)
 	if err != nil {
 		logger.Warn("oidc begin failed", "err", err)
 		fail(c, http.StatusBadGateway, "oidc_unavailable", "无法连接身份提供方，请稍后重试")
@@ -48,7 +48,7 @@ func (h *Handler) OIDCLogin(c *gin.Context) {
 // OIDCCallback exchanges the code, provisions the user and hands a normal JWT to
 // the SPA. The token travels in the URL fragment so it never reaches a server log.
 func (h *Handler) OIDCCallback(c *gin.Context) {
-	if h.OIDC == nil {
+	if h.OIDC() == nil {
 		c.Redirect(http.StatusFound, "/login#error="+url.QueryEscape("未启用统一登录"))
 		return
 	}
@@ -63,13 +63,13 @@ func (h *Handler) OIDCCallback(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
-	subject, username, email, groups, next, err := h.OIDC.Exchange(ctx, state, code, h.oidcRedirectURL(c))
+	subject, username, email, groups, next, err := h.OIDC().Exchange(ctx, state, code, h.oidcRedirectURL(c))
 	if err != nil {
 		logger.Warn("oidc callback failed", "err", err)
 		c.Redirect(http.StatusFound, "/login#error="+url.QueryEscape("登录失败，请稍后重试"))
 		return
 	}
-	user, err := h.upsertOIDCUser(subject, username, email, h.OIDC.RoleForGroups(groups))
+	user, err := h.upsertOIDCUser(subject, username, email, h.OIDC().RoleForGroups(groups))
 	if err != nil {
 		logger.Warn("oidc user provisioning failed", "err", err)
 		c.Redirect(http.StatusFound, "/login#error="+url.QueryEscape("账号不可用，请联系管理员"))
@@ -173,3 +173,25 @@ func sanitizeUsername(raw string) string {
 // errOIDCConflict means the local account with this name belongs to another
 // portal identity.
 var errOIDCConflict = errors.New("该账号已绑定其他身份")
+
+// oidcRedirectURLOf falls back to the value the registration must use.
+func (h *Handler) oidcRedirectURLOf(configured string) string {
+	if configured != "" {
+		return configured
+	}
+	return "(未配置，将按请求地址自动推导，注册时请填 <本服务地址>/api/v1/auth/oidc/callback)"
+}
+
+// TestOIDC fetches the discovery document with the saved configuration.
+func (h *Handler) TestOIDC(c *gin.Context) {
+	provider := h.OIDC()
+	if provider == nil {
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": false, "error": "未启用统一登录（请先填写 Issuer 与 Client ID）"}})
+		return
+	}
+	if err := provider.Ping(c.Request.Context()); err != nil {
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": false, "error": "连接失败：" + err.Error()}})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
+}

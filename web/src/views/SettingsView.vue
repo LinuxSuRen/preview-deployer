@@ -23,6 +23,16 @@ const poll = reactive({
   outboundNoProxy: '',
   proxyTesting: false,
   proxyResult: '',
+  oidcEnabled: false,
+  oidcIssuer: '',
+  oidcClientId: '',
+  oidcClientSecret: '',
+  oidcSecretSet: false,
+  oidcRedirectUrl: '',
+  oidcAdminGroups: '',
+  oidcDefaultRole: '',
+  oidcTesting: false,
+  oidcResult: '',
 })
 
 const imageCacheText = (status: string): string =>
@@ -43,8 +53,49 @@ async function loadPoll(): Promise<void> {
     poll.outboundProxySet = st.outbound_proxy_set
     poll.outboundNoProxy = st.outbound_no_proxy
     poll.outboundProxy = st.outbound_proxy
+    poll.oidcEnabled = st.oidc_enabled
+    poll.oidcIssuer = st.oidc_issuer
+    poll.oidcClientId = st.oidc_client_id
+    poll.oidcSecretSet = st.oidc_secret_set
+    poll.oidcRedirectUrl = st.oidc_redirect_url
+    poll.oidcAdminGroups = st.oidc_admin_groups
+    poll.oidcDefaultRole = st.oidc_default_role
   } catch (err) {
     ElMessage.error(err instanceof ApiError ? err.message : '加载轮询设置失败')
+  }
+}
+
+async function saveOIDC(): Promise<void> {
+  try {
+    await api.saveOIDC({
+      oidc_issuer: poll.oidcIssuer.trim(),
+      oidc_client_id: poll.oidcClientId.trim(),
+      // 非空=更新；空串=清除已保存的 secret；未填写时保留
+      ...(poll.oidcClientSecret !== '' || poll.oidcSecretSet
+        ? { oidc_client_secret: poll.oidcClientSecret }
+        : {}),
+      oidc_redirect_url: poll.oidcRedirectUrl.trim(),
+      oidc_admin_groups: poll.oidcAdminGroups.trim(),
+      oidc_default_role: poll.oidcDefaultRole.trim(),
+    })
+    poll.oidcClientSecret = ''
+    poll.oidcResult = ''
+    ElMessage.success('统一登录配置已保存并立即生效')
+    await loadPoll()
+  } catch (err) {
+    ElMessage.error(err instanceof ApiError ? err.message : '保存统一登录配置失败')
+  }
+}
+
+async function testOIDC(): Promise<void> {
+  poll.oidcTesting = true
+  try {
+    const res = await api.testOIDC()
+    poll.oidcResult = res.ok ? '发现文档读取正常' : '失败：' + (res.error ?? '')
+  } catch (err) {
+    poll.oidcResult = err instanceof ApiError ? err.message : '测试失败'
+  } finally {
+    poll.oidcTesting = false
   }
 }
 
@@ -170,6 +221,46 @@ onMounted(load)
         状态：{{ poll.enabled ? '已启用' : '已关闭' }}
         <span v-if="poll.lastRun">，最近执行 {{ poll.lastRun }}</span>
         <span v-if="poll.lastError">，最近错误：{{ poll.lastError }}</span>
+      </p>
+    </div>
+
+    <div class="block">
+      <h3 style="margin-top: 0">统一登录（OIDC）</h3>
+      <p class="muted">
+        接入 home-gate 这类 OIDC 门户：管理员用注册令牌在门户做 DCR 注册，回调地址填
+        <span class="mono">{{ poll.oidcRedirectUrl || 'http://<本服务>/api/v1/auth/oidc/callback' }}</span>，
+        再把 Issuer / Client ID / Secret 填在这里。保存即生效，密码登录保留。
+      </p>
+      <el-form label-position="top">
+        <el-form-item label="Issuer">
+          <el-input v-model="poll.oidcIssuer" placeholder="https://gate.example.com" />
+        </el-form-item>
+        <el-form-item label="Client ID">
+          <el-input v-model="poll.oidcClientId" placeholder="gate-xxxx" />
+        </el-form-item>
+        <el-form-item label="Client Secret">
+          <el-input
+            v-model="poll.oidcClientSecret"
+            type="password"
+            show-password
+            :placeholder="poll.oidcSecretSet ? '已配置，留空表示不修改' : '门户显示的 client secret'"
+          />
+        </el-form-item>
+        <el-form-item label="回调地址（选填，留空自动推导）">
+          <el-input v-model="poll.oidcRedirectUrl" placeholder="http://<本服务>/api/v1/auth/oidc/callback" />
+        </el-form-item>
+        <el-form-item label="管理员组">
+          <el-input v-model="poll.oidcAdminGroups" placeholder="admin（逗号分隔）" />
+        </el-form-item>
+        <el-form-item label="默认角色">
+          <el-input v-model="poll.oidcDefaultRole" placeholder="user" />
+        </el-form-item>
+      </el-form>
+      <el-button type="primary" @click="saveOIDC">保存</el-button>
+      <el-button :loading="poll.oidcTesting" @click="testOIDC">测试连接</el-button>
+      <p class="muted" style="margin-top: 8px">
+        状态：{{ poll.oidcEnabled ? '已启用' : '未启用' }}
+        <span v-if="poll.oidcResult">，{{ poll.oidcResult }}</span>
       </p>
     </div>
 

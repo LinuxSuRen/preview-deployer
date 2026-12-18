@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gorm.io/gorm"
 	"io"
 	"net/http"
 	"net/url"
@@ -56,6 +57,64 @@ type pendingLogin struct {
 // stateTTL bounds how long a login may sit between redirect and callback.
 const stateTTL = 10 * time.Minute
 
+// Settings keys for the portal login. Environment variables act as defaults, so an
+// operator can configure it either way.
+const (
+	SettingOIDCIssuer       = "oidc_issuer"
+	SettingOIDCClientID     = "oidc_client_id"
+	SettingOIDCClientSecret = "oidc_client_secret"
+	SettingOIDCRedirectURL  = "oidc_redirect_url"
+	SettingOIDCAdminGroups  = "oidc_admin_groups"
+	SettingOIDCDefaultRole  = "oidc_default_role"
+)
+
+// OIDCConfigFromSettings merges the settings page over the environment defaults.
+func OIDCConfigFromSettings(db *gorm.DB, cfg *config.Config) *config.Config {
+	merged := *cfg
+	merged.OIDCIssuer = strings.TrimRight(GetSetting(db, SettingOIDCIssuer, cfg.OIDCIssuer), "/")
+	merged.OIDCClientID = GetSetting(db, SettingOIDCClientID, cfg.OIDCClientID)
+	merged.OIDCRedirectURL = GetSetting(db, SettingOIDCRedirectURL, cfg.OIDCRedirectURL)
+	merged.OIDCAdminGroups = GetSetting(db, SettingOIDCAdminGroups, cfg.OIDCAdminGroups)
+	merged.OIDCDefaultRole = GetSetting(db, SettingOIDCDefaultRole, cfg.OIDCDefaultRole)
+	sealed := GetSetting(db, SettingOIDCClientSecret, "")
+	if sealed != "" {
+		if secret, err := OpenSecret(cfg.JWTSecret, sealed); err == nil {
+			merged.OIDCClientSecret = secret
+		}
+	}
+	return &merged
+}
+
+// NewOIDCProviderFromSettings builds the provider the settings page describes.
+func NewOIDCProviderFromSettings(db *gorm.DB, cfg *config.Config) *OIDCProvider {
+	return NewOIDCProvider(OIDCConfigFromSettings(db, cfg))
+}
+
+// SaveOIDCSettings persists the portal login configuration. An empty secret keeps
+// the stored one, so re-saving the form does not wipe it.
+func SaveOIDCSettings(db *gorm.DB, jwtSecret, issuer, clientID, clientSecret, redirectURL, adminGroups, defaultRole string) error {
+	values := map[string]string{
+		SettingOIDCIssuer:      strings.TrimRight(strings.TrimSpace(issuer), "/"),
+		SettingOIDCClientID:    strings.TrimSpace(clientID),
+		SettingOIDCRedirectURL: strings.TrimSpace(redirectURL),
+		SettingOIDCAdminGroups: strings.TrimSpace(adminGroups),
+		SettingOIDCDefaultRole: strings.TrimSpace(defaultRole),
+	}
+	for key, value := range values {
+		if err := SetSetting(db, key, value); err != nil {
+			return err
+		}
+	}
+	if secret := strings.TrimSpace(clientSecret); secret != "" {
+		sealed, err := SealSecret(jwtSecret, secret)
+		if err != nil {
+			return err
+		}
+		return SetSetting(db, SettingOIDCClientSecret, sealed)
+	}
+	return nil
+}
+
 // NewOIDCProvider builds the provider from configuration. A nil result means the
 // feature is disabled (issuer or client id missing).
 func NewOIDCProvider(cfg *config.Config) *OIDCProvider {
@@ -80,6 +139,13 @@ func NewOIDCProvider(cfg *config.Config) *OIDCProvider {
 		client:       &http.Client{Timeout: 20 * time.Second, Transport: outboundTransport},
 		states:       map[string]pendingLogin{},
 	}
+}
+
+// Ping verifies that the provider metadata is reachable, which is what the
+// settings page tests before asking someone to log in through it.
+func (p *OIDCProvider) Ping(ctx context.Context) error {
+	_, err := p.discoveryDoc(ctx)
+	return err
 }
 
 // RoleForGroups maps the provider's groups claim to a local role.

@@ -147,6 +147,20 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ outbound_proxy: proxy, outbound_no_proxy: noProxy }),
     }),
+  saveOIDC: (payload: {
+    oidc_issuer: string
+    oidc_client_id: string
+    oidc_client_secret?: string
+    oidc_redirect_url: string
+    oidc_admin_groups: string
+    oidc_default_role: string
+  }) =>
+    request<PollerStatus>('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+  testOIDC: () =>
+    request<{ ok: boolean; error?: string }>('/settings/oidc-test', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
   testOutboundProxy: () =>
     request<{ ok: boolean; status?: number; ms: number; error?: string }>('/settings/proxy-test', {
       method: 'POST',
