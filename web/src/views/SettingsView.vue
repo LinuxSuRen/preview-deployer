@@ -35,6 +35,14 @@ const poll = reactive({
   oidcCAPEM: '',
   oidcTesting: false,
   oidcResult: '',
+  cacheOpen: false,
+  cacheLoading: false,
+  cacheError: '',
+  cacheMirror: '',
+  cacheUptime: '',
+  cacheDisk: '',
+  cacheRepos: [] as { name: string; tags: string[]; tagCount: number; size: string }[],
+  cacheTruncated: false,
 })
 
 const imageCacheText = (status: string): string =>
@@ -66,6 +74,50 @@ async function loadPoll(): Promise<void> {
     poll.oidcCAPEM = st.oidc_ca_pem
   } catch (err) {
     ElMessage.error(err instanceof ApiError ? err.message : '加载轮询设置失败')
+  }
+}
+
+function humanBytes(bytes: number): string {
+  if (!bytes) return '-'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit++
+  }
+  return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`
+}
+
+async function openCacheDetails(): Promise<void> {
+  poll.cacheOpen = true
+  await loadCacheDetails()
+}
+
+async function loadCacheDetails(): Promise<void> {
+  poll.cacheLoading = true
+  poll.cacheError = ''
+  try {
+    const d = await api.imageCacheDetails()
+    poll.cacheMirror = d.mirror
+    poll.cacheUptime = d.uptime || '-'
+    poll.cacheDisk = humanBytes(d.disk_bytes)
+    poll.cacheTruncated = d.truncated
+    poll.cacheRepos = (d.repositories ?? []).map((r) => ({
+      name: r.name,
+      tags: r.tags ?? [],
+      tagCount: r.tag_count ?? (r.tags ?? []).length,
+      size: humanBytes(r.size_bytes),
+    }))
+    if (!d.running) {
+      poll.cacheError = d.error || '缓存容器未运行'
+    } else if (d.error) {
+      poll.cacheError = d.error
+    }
+  } catch (err) {
+    poll.cacheError = err instanceof ApiError ? err.message : '读取镜像缓存详情失败'
+  } finally {
+    poll.cacheLoading = false
   }
 }
 
@@ -327,11 +379,42 @@ onMounted(load)
           </el-tag>
         </el-form-item>
         <el-button type="primary" @click="savePoll">保存</el-button>
+        <el-button :disabled="!poll.imageCacheEnabled" @click="openCacheDetails">查看详情</el-button>
       </el-form>
       <p class="muted">
         保存时会立刻启动/停止缓存容器；启用状态下每次部署都会确认它还在运行。
       </p>
     </div>
+
+    <el-dialog v-model="poll.cacheOpen" title="镜像缓存详情" width="820px">
+      <div class="muted" style="margin-bottom: 8px">
+        缓存地址：<span class="mono">{{ poll.cacheMirror || '-' }}</span>
+        ，已运行：<span class="mono">{{ poll.cacheUptime }}</span>
+        ，磁盘占用：<span class="mono">{{ poll.cacheDisk }}</span>
+      </div>
+      <p v-if="poll.cacheError" style="color: #d14343">{{ poll.cacheError }}</p>
+      <el-table :data="poll.cacheRepos" v-loading="poll.cacheLoading" size="small" max-height="420">
+        <el-table-column prop="name" label="仓库" min-width="260">
+          <template #default="{ row }"><span class="mono">{{ row.name }}</span></template>
+        </el-table-column>
+        <el-table-column label="标签" min-width="240">
+          <template #default="{ row }">
+            <el-tag v-for="tag in row.tags" :key="tag" size="small" style="margin-right: 6px">{{ tag }}</el-tag>
+            <span v-if="row.tagCount > row.tags.length" class="muted">+{{ row.tagCount - row.tags.length }}</span>
+            <span v-if="!row.tags.length" class="muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="size" label="体积" width="110" />
+        <template #empty>
+          <span class="muted">缓存里还没有镜像</span>
+        </template>
+      </el-table>
+      <p v-if="poll.cacheTruncated" class="muted">只显示前 {{ poll.cacheRepos.length }} 个仓库</p>
+      <template #footer>
+        <el-button :loading="poll.cacheLoading" @click="loadCacheDetails">刷新</el-button>
+        <el-button @click="poll.cacheOpen = false">关闭</el-button>
+      </template>
+    </el-dialog>
 
     <div class="block">
       <h3 style="margin-top: 0">出站回调</h3>

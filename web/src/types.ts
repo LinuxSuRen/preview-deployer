@@ -125,3 +125,21 @@ export interface PollerStatus {
   oidc_insecure_skip_verify: boolean
   oidc_ca_pem: string
 }
+
+export interface CachedRepository {
+  name: string
+  tags: string[]
+  tag_count: number
+  size_bytes: number
+}
+
+export interface ImageCacheDetails {
+  enabled: boolean
+  running: boolean
+  mirror: string
+  uptime: string
+  disk_bytes: number
+  repositories: CachedRepository[]
+  truncated: boolean
+  error: string
+}

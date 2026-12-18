@@ -1,4 +1,14 @@
-import type { Deployment, EventItem, Page, PollerStatus, Project, Target, User, WebhookEndpoint } from './types'
+import type {
+  Deployment,
+  EventItem,
+  ImageCacheDetails,
+  Page,
+  PollerStatus,
+  Project,
+  Target,
+  User,
+  WebhookEndpoint,
+} from './types'
 
 const TIMEOUT_MS = 15000
 const TOKEN_KEY = 'preview-deployer-token'
@@ -158,6 +168,7 @@ export const api = {
     oidc_ca_pem?: string
   }) =>
     request<PollerStatus>('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+  imageCacheDetails: () => request<ImageCacheDetails>('/settings/image-cache'),
   testOIDC: () =>
     request<{ ok: boolean; error?: string }>('/settings/oidc-test', {
       method: 'POST',
