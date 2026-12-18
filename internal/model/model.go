@@ -43,6 +43,7 @@ const (
 const (
 	SourcePR     = "pr"
 	SourceBranch = "branch"
+	SourceTag    = "tag"
 )
 
 // Deploy modes.
@@ -123,6 +124,9 @@ type Project struct {
 	// must carry every one of them before an environment is created, so a repo
 	// can keep most PRs from consuming a VM. Empty means "no filtering".
 	Labels string `gorm:"size:255" json:"labels"`
+	// DeployLatestTag keeps one environment on the newest git tag, which is how a
+	// release is previewed without a PR.
+	DeployLatestTag bool `json:"deploy_latest_tag" gorm:"default:false"`
 	// Branches is a comma separated list of branches that also get a preview
 	// environment, rebuilt on every push. Pull requests are handled separately.
 	Branches string `gorm:"size:512" json:"branches"`

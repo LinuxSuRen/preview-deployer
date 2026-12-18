@@ -248,6 +248,58 @@ func (p *Poller) recoverStale(ctx context.Context) {
 
 // reconcileProject brings one project in line with its open pull requests and
 // its watched branches.
+// reconcileLatestTag keeps a single environment on the project's newest tag.
+// Turning the switch off (or the tag disappearing) reclaims that environment.
+func (p *Poller) reconcileLatestTag(ctx context.Context, project *model.Project) {
+	var existing []model.Deployment
+	p.DB.Where("project_id = ? AND source = ? AND destroyed_at IS NULL", project.ID, model.SourceTag).Find(&existing)
+	if !project.DeployLatestTag {
+		for i := range existing {
+			if isInFlight(existing[i].Status) {
+				continue
+			}
+			logger.Info("poll: reclaiming tag environment, deployment disabled",
+				"repo", project.RepoFullName, "tag", existing[i].HeadRef)
+			ev := PREvent{Action: "poll", Tag: existing[i].HeadRef, HeadRef: existing[i].HeadRef,
+				RepoFullName: project.RepoFullName}
+			p.Deployer.Destroy(ctx, project, ev, "项目已关闭最新 tag 部署")
+		}
+		return
+	}
+	name, sha, err := p.GitHub.LatestTag(project.RepoFullName)
+	if err != nil {
+		logger.Warn("poll latest tag failed", "repo", project.RepoFullName, "err", err)
+		return
+	}
+	if name == "" {
+		logger.Info("poll: repository has no tags", "repo", project.RepoFullName)
+		return
+	}
+	ev := PREvent{Action: "poll", Tag: name, HeadRef: name, HeadSHA: sha, RepoFullName: project.RepoFullName}
+	// Only one release environment per project: an older tag is replaced.
+	for i := range existing {
+		dep := &existing[i]
+		if dep.HeadRef == name || isInFlight(dep.Status) {
+			continue
+		}
+		logger.Info("poll: replacing tag environment", "repo", project.RepoFullName,
+			"old", dep.HeadRef, "new", name)
+		old := PREvent{Action: "poll", Tag: dep.HeadRef, HeadRef: dep.HeadRef, RepoFullName: project.RepoFullName}
+		p.Deployer.Destroy(ctx, project, old, "有更新的 tag")
+	}
+	dep := activeDeploymentByRef(p.DB, project.ID, ev.RefKey())
+	if dep != nil && !isInFlight(dep.Status) && !deployModeMatches(project, dep) {
+		logger.Info("poll: deploy mode changed, rebuilding tag", "repo", project.RepoFullName,
+			"tag", name, "mode", project.DeployMode)
+		go p.Deployer.Apply(ctx, project, ev)
+		return
+	}
+	if decidePollAction(dep, sha, true) == pollDeploy {
+		logger.Info("poll: deploying tag", "repo", project.RepoFullName, "tag", name, "sha", shortSHA(sha))
+		go p.Deployer.Apply(ctx, project, ev)
+	}
+}
+
 func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) error {
 	prs, err := p.GitHub.ListOpenPRs(project.RepoFullName)
 	if err != nil {
@@ -321,12 +373,20 @@ func (p *Poller) reconcileProject(ctx context.Context, project *model.Project) e
 		}
 	}
 
+	// A release environment is opt-in: one environment tracks the newest tag.
+	p.reconcileLatestTag(ctx, project)
+
 	// Environments whose source disappeared must go away, otherwise a missed
 	// event (or a removed configuration) would leak a VM forever.
 	var active []model.Deployment
 	p.DB.Where("project_id = ? AND destroyed_at IS NULL", project.ID).Find(&active)
 	for _, dep := range active {
 		if isInFlight(dep.Status) {
+			continue
+		}
+		if dep.Source == model.SourceTag {
+			// Tag environments are owned by reconcileLatestTag, which replaces or
+			// reclaims them; they have no PR to look up here.
 			continue
 		}
 		if dep.Source == model.SourceBranch {

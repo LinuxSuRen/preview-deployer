@@ -27,6 +27,7 @@ const form = reactive({
   labels: props.project?.labels ?? '',
   branches: props.project?.branches ?? '',
   preview_port: props.project?.preview_port ?? 8080,
+  deploy_latest_tag: props.project?.deploy_latest_tag ?? false,
   app_port: props.project?.app_port ?? 0,
   app_path: props.project?.app_path ?? '/',
   health_path: props.project?.health_path ?? '/healthz',
@@ -105,6 +106,13 @@ onMounted(loadTargets)
             只注入 tag，不写死镜像：compose 里用 PREVIEW_TAG 引用，一个项目可以有多个镜像。
             可用占位符：{number}、{sha}、{branch}、{ref}；另有 PREVIEW_SHA / PREVIEW_SHORT_SHA /
             PREVIEW_BRANCH / PREVIEW_PR / PREVIEW_REF / PREVIEW_REGISTRY 可直接使用。
+          </span>
+        </el-form-item>
+        <el-form-item label="最新 Tag 环境">
+          <el-switch v-model="form.deploy_latest_tag" />
+          <span class="muted">
+            开启后为仓库的最新 git tag 建一个环境（tag 更新时自动换成新环境，关闭后回收）。
+            镜像 tag 默认直接用该 tag 名，可用「Tag 变量名」与模板调整。
           </span>
         </el-form-item>
         <el-form-item label="Tag 变量名">

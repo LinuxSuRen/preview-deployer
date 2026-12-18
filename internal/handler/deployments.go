@@ -141,7 +141,7 @@ func (h *Handler) DestroyDeployment(c *gin.Context) {
 		c.JSON(http.StatusAccepted, gin.H{"data": gin.H{"accepted": true, "note": "项目已删除，仅清理了记录"}})
 		return
 	}
-	go h.Deployer.Destroy(backgroundContext(), &project, service.PREvent{Number: dep.PRNumber}, "管理员手动回收")
+	go h.Deployer.Destroy(backgroundContext(), &project, service.EventForDeployment(&dep), "管理员手动回收")
 	c.JSON(http.StatusAccepted, gin.H{"data": gin.H{"accepted": true}})
 }
 
@@ -197,11 +197,11 @@ func (h *Handler) RedeployDeployment(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "项目不存在")
 		return
 	}
-	ev := service.PREvent{
-		Action: "redeploy", Number: dep.PRNumber, HeadSHA: dep.HeadSHA,
-		HeadRef: dep.HeadRef, HeadRepo: dep.HeadRepo, Branch: dep.Branch,
-		Force: true, Rebuild: rebuild, RepoFullName: project.RepoFullName,
-	}
+	ev := service.EventForDeployment(&dep)
+	ev.Action = "redeploy"
+	ev.Force = true
+	ev.Rebuild = rebuild
+	ev.RepoFullName = project.RepoFullName
 	h.Events.Emit(service.EventRedeploy, &project.ID, &dep.ID, "收到手动重新部署请求",
 		map[string]any{"ref": dep.RefKey, "sha": dep.HeadSHA, "rebuild": rebuild})
 	if rebuild {

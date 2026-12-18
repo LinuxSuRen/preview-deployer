@@ -402,7 +402,11 @@ onUnmounted(() => {
         </el-table-column>
         <el-table-column label="来源" width="180">
           <template #default="{ row }">
-            <template v-if="row.source === 'branch'">
+            <template v-if="row.source === 'tag'">
+              <el-tag size="small" type="success">标签</el-tag>
+              <span class="mono" style="margin-left: 6px">{{ row.head_ref }}</span>
+            </template>
+            <template v-else-if="row.source === 'branch'">
               <el-tag size="small" type="warning">分支</el-tag>
               <span class="mono" style="margin-left: 6px">{{ row.branch }}</span>
             </template>
