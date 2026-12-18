@@ -28,32 +28,36 @@ type settingsRequest struct {
 	OIDCRedirectURL  *string `json:"oidc_redirect_url"`
 	OIDCAdminGroups  *string `json:"oidc_admin_groups"`
 	OIDCDefaultRole  *string `json:"oidc_default_role"`
+	OIDCInsecure     *bool   `json:"oidc_insecure_skip_verify"`
+	OIDCCAPEM        *string `json:"oidc_ca_pem"`
 }
 
 // settingsPayload merges the poller state with the other runtime knobs.
 func (h *Handler) settingsPayload(ctx context.Context) gin.H {
 	st := h.Poller.Status()
 	return gin.H{
-		"poll_interval":       st.Interval,
-		"poll_enabled":        st.Enabled,
-		"poll_running":        st.Running,
-		"poll_last_run":       st.LastRun,
-		"poll_last_error":     st.LastError,
-		"reclaim_on_failure":  service.ReclaimOnFailure(h.DB),
-		"image_cache_enabled": service.ImageCacheEnabled(h.DB),
-		"image_cache_addr":    h.Cfg.ImageCacheAddr,
-		"image_cache_mirror":  h.Deployer.ImageCacheMirror(),
-		"image_cache_status":  h.Deployer.ImageCacheStatus(ctx),
-		"outbound_proxy":      service.OutboundProxyHost(service.GetSetting(h.DB, service.SettingOutboundProxy, "")),
-		"outbound_proxy_set":  service.GetSetting(h.DB, service.SettingOutboundProxy, "") != "",
-		"outbound_no_proxy":   service.GetSetting(h.DB, service.SettingOutboundNoProxy, ""),
-		"oidc_enabled":        h.OIDC() != nil,
-		"oidc_issuer":         service.GetSetting(h.DB, service.SettingOIDCIssuer, h.Cfg.OIDCIssuer),
-		"oidc_client_id":      service.GetSetting(h.DB, service.SettingOIDCClientID, h.Cfg.OIDCClientID),
-		"oidc_redirect_url":   service.GetSetting(h.DB, service.SettingOIDCRedirectURL, h.Cfg.OIDCRedirectURL),
-		"oidc_admin_groups":   service.GetSetting(h.DB, service.SettingOIDCAdminGroups, h.Cfg.OIDCAdminGroups),
-		"oidc_default_role":   service.GetSetting(h.DB, service.SettingOIDCDefaultRole, h.Cfg.OIDCDefaultRole),
-		"oidc_secret_set":     service.GetSetting(h.DB, service.SettingOIDCClientSecret, "") != "",
+		"poll_interval":             st.Interval,
+		"poll_enabled":              st.Enabled,
+		"poll_running":              st.Running,
+		"poll_last_run":             st.LastRun,
+		"poll_last_error":           st.LastError,
+		"reclaim_on_failure":        service.ReclaimOnFailure(h.DB),
+		"image_cache_enabled":       service.ImageCacheEnabled(h.DB),
+		"image_cache_addr":          h.Cfg.ImageCacheAddr,
+		"image_cache_mirror":        h.Deployer.ImageCacheMirror(),
+		"image_cache_status":        h.Deployer.ImageCacheStatus(ctx),
+		"outbound_proxy":            service.OutboundProxyHost(service.GetSetting(h.DB, service.SettingOutboundProxy, "")),
+		"outbound_proxy_set":        service.GetSetting(h.DB, service.SettingOutboundProxy, "") != "",
+		"outbound_no_proxy":         service.GetSetting(h.DB, service.SettingOutboundNoProxy, ""),
+		"oidc_enabled":              h.OIDC() != nil,
+		"oidc_issuer":               service.GetSetting(h.DB, service.SettingOIDCIssuer, h.Cfg.OIDCIssuer),
+		"oidc_client_id":            service.GetSetting(h.DB, service.SettingOIDCClientID, h.Cfg.OIDCClientID),
+		"oidc_redirect_url":         service.GetSetting(h.DB, service.SettingOIDCRedirectURL, h.Cfg.OIDCRedirectURL),
+		"oidc_admin_groups":         service.GetSetting(h.DB, service.SettingOIDCAdminGroups, h.Cfg.OIDCAdminGroups),
+		"oidc_default_role":         service.GetSetting(h.DB, service.SettingOIDCDefaultRole, h.Cfg.OIDCDefaultRole),
+		"oidc_secret_set":           service.GetSetting(h.DB, service.SettingOIDCClientSecret, "") != "",
+		"oidc_insecure_skip_verify": service.GetSetting(h.DB, service.SettingOIDCInsecure, service.BoolText(h.Cfg.OIDCInsecureSkipVerify)) == "true",
+		"oidc_ca_pem":               service.GetSetting(h.DB, service.SettingOIDCCAPEM, h.Cfg.OIDCCAPEM),
 	}
 }
 
@@ -118,12 +122,21 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		}
 	}
 	if req.OIDCIssuer != nil || req.OIDCClientID != nil || req.OIDCClientSecret != nil ||
-		req.OIDCRedirectURL != nil || req.OIDCAdminGroups != nil || req.OIDCDefaultRole != nil {
+		req.OIDCRedirectURL != nil || req.OIDCAdminGroups != nil || req.OIDCDefaultRole != nil ||
+		req.OIDCInsecure != nil || req.OIDCCAPEM != nil {
 		value := func(p *string, fallback string) string {
 			if p == nil {
 				return fallback
 			}
 			return *p
+		}
+		oidcInsecure := service.GetSetting(h.DB, service.SettingOIDCInsecure, service.BoolText(h.Cfg.OIDCInsecureSkipVerify)) == "true"
+		if req.OIDCInsecure != nil {
+			oidcInsecure = *req.OIDCInsecure
+		}
+		caPEM := service.GetSetting(h.DB, service.SettingOIDCCAPEM, h.Cfg.OIDCCAPEM)
+		if req.OIDCCAPEM != nil {
+			caPEM = *req.OIDCCAPEM
 		}
 		err := service.SaveOIDCSettings(h.DB, h.Cfg.JWTSecret,
 			value(req.OIDCIssuer, service.GetSetting(h.DB, service.SettingOIDCIssuer, h.Cfg.OIDCIssuer)),
@@ -132,6 +145,7 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 			value(req.OIDCRedirectURL, service.GetSetting(h.DB, service.SettingOIDCRedirectURL, h.Cfg.OIDCRedirectURL)),
 			value(req.OIDCAdminGroups, service.GetSetting(h.DB, service.SettingOIDCAdminGroups, h.Cfg.OIDCAdminGroups)),
 			value(req.OIDCDefaultRole, service.GetSetting(h.DB, service.SettingOIDCDefaultRole, h.Cfg.OIDCDefaultRole)),
+			oidcInsecure, caPEM,
 		)
 		if err != nil {
 			fail(c, http.StatusInternalServerError, "save_failed", "保存统一登录配置失败，请稍后重试")

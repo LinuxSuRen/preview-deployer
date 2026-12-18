@@ -122,4 +122,6 @@ export interface PollerStatus {
   oidc_admin_groups: string
   oidc_default_role: string
   oidc_secret_set: boolean
+  oidc_insecure_skip_verify: boolean
+  oidc_ca_pem: string
 }

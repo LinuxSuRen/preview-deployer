@@ -31,6 +31,8 @@ const poll = reactive({
   oidcRedirectUrl: '',
   oidcAdminGroups: '',
   oidcDefaultRole: '',
+  oidcInsecureSkipVerify: false,
+  oidcCAPEM: '',
   oidcTesting: false,
   oidcResult: '',
 })
@@ -60,6 +62,8 @@ async function loadPoll(): Promise<void> {
     poll.oidcRedirectUrl = st.oidc_redirect_url
     poll.oidcAdminGroups = st.oidc_admin_groups
     poll.oidcDefaultRole = st.oidc_default_role
+    poll.oidcInsecureSkipVerify = st.oidc_insecure_skip_verify
+    poll.oidcCAPEM = st.oidc_ca_pem
   } catch (err) {
     ElMessage.error(err instanceof ApiError ? err.message : '加载轮询设置失败')
   }
@@ -77,6 +81,8 @@ async function saveOIDC(): Promise<void> {
       oidc_redirect_url: poll.oidcRedirectUrl.trim(),
       oidc_admin_groups: poll.oidcAdminGroups.trim(),
       oidc_default_role: poll.oidcDefaultRole.trim(),
+      oidc_insecure_skip_verify: poll.oidcInsecureSkipVerify,
+      oidc_ca_pem: poll.oidcCAPEM,
     })
     poll.oidcClientSecret = ''
     poll.oidcResult = ''
@@ -254,6 +260,20 @@ onMounted(load)
         </el-form-item>
         <el-form-item label="默认角色">
           <el-input v-model="poll.oidcDefaultRole" placeholder="user" />
+        </el-form-item>
+        <el-form-item label="自签名证书">
+          <el-switch v-model="poll.oidcInsecureSkipVerify" />
+          <span class="muted" style="margin-left: 8px">
+            跳过证书校验（仅内网自签名门户；会失去中间人防护）
+          </span>
+        </el-form-item>
+        <el-form-item label="自定义 CA（PEM，可选）">
+          <el-input
+            v-model="poll.oidcCAPEM"
+            type="textarea"
+            :rows="4"
+            placeholder="-----BEGIN CERTIFICATE----- … 填了就用它校验，验证仍然开启"
+          />
         </el-form-item>
       </el-form>
       <el-button type="primary" @click="saveOIDC">保存</el-button>

@@ -154,6 +154,8 @@ export const api = {
     oidc_redirect_url: string
     oidc_admin_groups: string
     oidc_default_role: string
+    oidc_insecure_skip_verify?: boolean
+    oidc_ca_pem?: string
   }) =>
     request<PollerStatus>('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   testOIDC: () =>

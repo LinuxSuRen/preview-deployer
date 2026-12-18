@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -139,5 +140,41 @@ func TestOIDCFlowWithMockProvider(t *testing.T) {
 	// The state is single use.
 	if _, _, _, _, _, err := p.Exchange(context.Background(), state, "good-code", "http://app/cb"); err == nil {
 		t.Fatal("replayed state must be rejected")
+	}
+}
+
+// TestOIDCSelfSignedProvider covers the two ways to trust a self-signed portal:
+// pinning its CA, or explicitly skipping verification.
+func TestOIDCSelfSignedProvider(t *testing.T) {
+	mux := http.NewServeMux()
+	var provider *httptest.Server
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"authorization_endpoint": provider.URL + "/oauth2/authorize",
+			"token_endpoint":         provider.URL + "/oauth2/token",
+			"userinfo_endpoint":      provider.URL + "/oauth2/userinfo",
+		})
+	})
+	provider = httptest.NewTLSServer(mux)
+	defer provider.Close()
+
+	// Untrusted certificate: discovery must fail with a verification error.
+	plain := NewOIDCProvider(&config.Config{OIDCIssuer: provider.URL, OIDCClientID: "app"})
+	if err := plain.Ping(context.Background()); err == nil {
+		t.Fatal("a self-signed provider must be rejected by default")
+	}
+
+	// Explicit opt-in: skip verification.
+	skip := NewOIDCProvider(&config.Config{OIDCIssuer: provider.URL, OIDCClientID: "app",
+		OIDCInsecureSkipVerify: true})
+	if err := skip.Ping(context.Background()); err != nil {
+		t.Fatalf("skip-verify should reach the provider: %v", err)
+	}
+
+	// Pinning the CA keeps verification on.
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: provider.Certificate().Raw})
+	pinned := NewOIDCProvider(&config.Config{OIDCIssuer: provider.URL, OIDCClientID: "app", OIDCCAPEM: string(ca)})
+	if err := pinned.Ping(context.Background()); err != nil {
+		t.Fatalf("pinned CA should verify the provider: %v", err)
 	}
 }

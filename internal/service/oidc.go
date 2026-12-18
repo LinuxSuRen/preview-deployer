@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -30,6 +32,10 @@ type OIDCProvider struct {
 	RedirectURL string
 	AdminGroups []string
 	DefaultRole string
+	// InsecureSkipVerify accepts self-signed certificates from the provider.
+	InsecureSkipVerify bool
+	// RootCAPEM pins the provider's certificate to a private CA bundle.
+	RootCAPEM string
 
 	client *http.Client
 
@@ -66,6 +72,8 @@ const (
 	SettingOIDCRedirectURL  = "oidc_redirect_url"
 	SettingOIDCAdminGroups  = "oidc_admin_groups"
 	SettingOIDCDefaultRole  = "oidc_default_role"
+	SettingOIDCInsecure     = "oidc_insecure_skip_verify"
+	SettingOIDCCAPEM        = "oidc_ca_pem"
 )
 
 // OIDCConfigFromSettings merges the settings page over the environment defaults.
@@ -76,6 +84,8 @@ func OIDCConfigFromSettings(db *gorm.DB, cfg *config.Config) *config.Config {
 	merged.OIDCRedirectURL = GetSetting(db, SettingOIDCRedirectURL, cfg.OIDCRedirectURL)
 	merged.OIDCAdminGroups = GetSetting(db, SettingOIDCAdminGroups, cfg.OIDCAdminGroups)
 	merged.OIDCDefaultRole = GetSetting(db, SettingOIDCDefaultRole, cfg.OIDCDefaultRole)
+	merged.OIDCInsecureSkipVerify = GetSetting(db, SettingOIDCInsecure, BoolText(cfg.OIDCInsecureSkipVerify)) == "true"
+	merged.OIDCCAPEM = GetSetting(db, SettingOIDCCAPEM, cfg.OIDCCAPEM)
 	sealed := GetSetting(db, SettingOIDCClientSecret, "")
 	if sealed != "" {
 		if secret, err := OpenSecret(cfg.JWTSecret, sealed); err == nil {
@@ -92,13 +102,15 @@ func NewOIDCProviderFromSettings(db *gorm.DB, cfg *config.Config) *OIDCProvider 
 
 // SaveOIDCSettings persists the portal login configuration. An empty secret keeps
 // the stored one, so re-saving the form does not wipe it.
-func SaveOIDCSettings(db *gorm.DB, jwtSecret, issuer, clientID, clientSecret, redirectURL, adminGroups, defaultRole string) error {
+func SaveOIDCSettings(db *gorm.DB, jwtSecret, issuer, clientID, clientSecret, redirectURL, adminGroups, defaultRole string, insecureSkipVerify bool, caPEM string) error {
 	values := map[string]string{
 		SettingOIDCIssuer:      strings.TrimRight(strings.TrimSpace(issuer), "/"),
 		SettingOIDCClientID:    strings.TrimSpace(clientID),
 		SettingOIDCRedirectURL: strings.TrimSpace(redirectURL),
 		SettingOIDCAdminGroups: strings.TrimSpace(adminGroups),
 		SettingOIDCDefaultRole: strings.TrimSpace(defaultRole),
+		SettingOIDCInsecure:    BoolText(insecureSkipVerify),
+		SettingOIDCCAPEM:       strings.TrimSpace(caPEM),
 	}
 	for key, value := range values {
 		if err := SetSetting(db, key, value); err != nil {
@@ -115,6 +127,14 @@ func SaveOIDCSettings(db *gorm.DB, jwtSecret, issuer, clientID, clientSecret, re
 	return nil
 }
 
+// BoolText renders a boolean the way settings store them.
+func BoolText(v bool) string {
+	if v {
+		return "true"
+	}
+	return "false"
+}
+
 // NewOIDCProvider builds the provider from configuration. A nil result means the
 // feature is disabled (issuer or client id missing).
 func NewOIDCProvider(cfg *config.Config) *OIDCProvider {
@@ -129,16 +149,37 @@ func NewOIDCProvider(cfg *config.Config) *OIDCProvider {
 	if role == "" {
 		role = "user"
 	}
-	return &OIDCProvider{
-		Issuer:       strings.TrimRight(cfg.OIDCIssuer, "/"),
-		ClientID:     cfg.OIDCClientID,
-		ClientSecret: cfg.OIDCClientSecret,
-		RedirectURL:  cfg.OIDCRedirectURL,
-		AdminGroups:  adminGroups,
-		DefaultRole:  role,
-		client:       &http.Client{Timeout: 20 * time.Second, Transport: outboundTransport},
-		states:       map[string]pendingLogin{},
+	p := &OIDCProvider{
+		Issuer:             strings.TrimRight(cfg.OIDCIssuer, "/"),
+		ClientID:           cfg.OIDCClientID,
+		ClientSecret:       cfg.OIDCClientSecret,
+		RedirectURL:        cfg.OIDCRedirectURL,
+		AdminGroups:        adminGroups,
+		DefaultRole:        role,
+		InsecureSkipVerify: cfg.OIDCInsecureSkipVerify,
+		RootCAPEM:          cfg.OIDCCAPEM,
+		states:             map[string]pendingLogin{},
 	}
+	p.client = p.buildClient()
+	return p
+}
+
+// buildClient gives the provider its own transport so TLS settings (a private CA
+// or skipping verification for a self-signed certificate) apply only to it. The
+// proxy rules of the control plane are kept.
+func (p *OIDCProvider) buildClient() *http.Client {
+	transport := outboundTransport.Clone()
+	tlsConfig := &tls.Config{InsecureSkipVerify: p.InsecureSkipVerify} // #nosec G402 -- explicit opt-in
+	if strings.TrimSpace(p.RootCAPEM) != "" {
+		pool := x509.NewCertPool()
+		if pool.AppendCertsFromPEM([]byte(p.RootCAPEM)) {
+			tlsConfig.RootCAs = pool
+			// A pinned CA is enough; verification stays on.
+			tlsConfig.InsecureSkipVerify = false
+		}
+	}
+	transport.TLSClientConfig = tlsConfig
+	return &http.Client{Timeout: 20 * time.Second, Transport: transport}
 }
 
 // Ping verifies that the provider metadata is reachable, which is what the
