@@ -218,7 +218,7 @@ func (d *Deployer) ReapplyInPlace(project *model.Project, dep *model.Deployment,
 	dep.HeadSHA = ev.HeadSHA
 	dep.HeadRef = ev.HeadRef
 	dep.HeadRepo = ev.HeadRepo
-	dep.ImageRef = d.imageTag(project, ev)
+	dep.ImageRef = d.imageTagFor(project, dep)
 	dep.Error = ""
 	dep.Status = model.StatusDeploying
 	dep.VMStatus = model.VMStatusRunning

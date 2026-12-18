@@ -38,6 +38,7 @@ export interface Project {
   labels: string
   branches: string
   preview_port: number
+  deploy_latest_tag: boolean
   app_port: number
   app_path: string
   health_path: string

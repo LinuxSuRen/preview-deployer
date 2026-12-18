@@ -29,6 +29,9 @@ type PREvent struct {
 	HeadRepo string
 	// Branch is set for branch based environments; Number stays 0 for them.
 	Branch string
+	// Tag is set for tag based environments (the newest release). Number and
+	// Branch stay empty for them.
+	Tag string
 	// Force rebuilds even when the environment already runs this commit, which
 	// is what a manual "redeploy" does.
 	Force bool
@@ -41,6 +44,9 @@ type PREvent struct {
 // RefKey identifies the environment an event targets: "pr:<n>" or
 // "branch:<name>". It is the uniqueness key of active environments.
 func (ev PREvent) RefKey() string {
+	if ev.Tag != "" {
+		return "tag:" + ev.Tag
+	}
 	if ev.Branch != "" {
 		return "branch:" + ev.Branch
 	}
@@ -49,15 +55,38 @@ func (ev PREvent) RefKey() string {
 
 // Source reports whether the event belongs to a pull request or a branch.
 func (ev PREvent) Source() string {
+	if ev.Tag != "" {
+		return model.SourceTag
+	}
 	if ev.Branch != "" {
 		return model.SourceBranch
 	}
 	return model.SourcePR
 }
 
+// EventForDeployment rebuilds the event that identifies an existing environment.
+// Tag and branch environments are not addressed by PR number, so the record (not
+// the request) must decide how the ref key is formed.
+func EventForDeployment(dep *model.Deployment) PREvent {
+	ev := PREvent{
+		Number: dep.PRNumber, Branch: dep.Branch,
+		HeadRef: dep.HeadRef, HeadSHA: dep.HeadSHA, HeadRepo: dep.HeadRepo,
+	}
+	switch dep.Source {
+	case model.SourceTag:
+		ev.Tag, ev.Branch = dep.HeadRef, ""
+	case model.SourceBranch:
+		ev.Branch = dep.Branch
+	}
+	return ev
+}
+
 // vmNameFor builds the libvirt domain name of an environment.
 func vmNameFor(project *model.Project, ev PREvent) string {
 	base := SanitizeName(project.RepoFullName)
+	if ev.Tag != "" {
+		return fmt.Sprintf("%s-tag-%s", base, SanitizeName(ev.Tag))
+	}
 	if ev.Branch != "" {
 		return fmt.Sprintf("%s-branch-%s", base, SanitizeName(ev.Branch))
 	}
@@ -218,7 +247,7 @@ func (d *Deployer) Apply(ctx context.Context, project *model.Project, ev PREvent
 	d.Events.Emit(EventVMCreated, &project.ID, &dep.ID, "预览虚拟机已创建",
 		map[string]any{"vm": vm.Name, "ip": vm.IP})
 
-	dep.ImageRef = d.imageTag(project, ev)
+	dep.ImageRef = d.imageTagFor(project, dep)
 	d.DB.Save(dep)
 
 	// Agent mode hands the work to the in-VM agent: it polls for the desired
@@ -309,15 +338,34 @@ func (d *Deployer) activeDeploymentByRef(projectID uint, refKey string) *model.D
 // imageTag renders the tag shared by every image of the project. A project may
 // contain several images, so the deployer no longer names one image: the compose
 // file references PREVIEW_TAG (or the other PREVIEW_* variables).
+// imageTagFor derives the image tag from what the deployment record already
+// holds. Re-applies and rebuilds carry no event, so the record is the reliable
+// source (notably for tag environments, where the tag name is the image tag).
+func (d *Deployer) imageTagFor(project *model.Project, dep *model.Deployment) string {
+	ev := PREvent{Number: dep.PRNumber, Branch: dep.Branch, HeadRef: dep.HeadRef, HeadSHA: dep.HeadSHA}
+	if dep.Source == model.SourceTag {
+		ev.Tag = dep.HeadRef
+	}
+	return d.imageTag(project, ev)
+}
+
 func (d *Deployer) imageTag(project *model.Project, ev PREvent) string {
 	tmpl := project.ImageTagTemplate
-	if tmpl == "" {
+	if ev.Tag != "" {
+		// A release is built by CI under its own name. A PR oriented template
+		// cannot express that, so the tag name wins unless the template opts in
+		// with {tag}.
+		if !strings.Contains(tmpl, "{tag}") {
+			tmpl = "{tag}"
+		}
+	} else if tmpl == "" {
 		tmpl = "pr-{number}-{sha}"
 	}
 	tag := strings.NewReplacer(
 		"{number}", strconv.Itoa(ev.Number),
 		"{sha}", shortSHA(ev.HeadSHA),
 		"{branch}", sanitizeImageTag(ev.Branch),
+		"{tag}", sanitizeImageTag(ev.Tag),
 		"{ref}", sanitizeImageTag(ev.HeadRef),
 	).Replace(tmpl)
 	return sanitizeImageTag(tag)

@@ -308,3 +308,42 @@ func TestImageCacheMirrorNormalisesAddress(t *testing.T) {
 		t.Fatalf("mirror = %q", got)
 	}
 }
+
+func TestTagEventUsesTheTagAsImageTag(t *testing.T) {
+	d := &Deployer{Cfg: &config.Config{}}
+	ev := PREvent{Tag: "v1.2.3", HeadRef: "v1.2.3", HeadSHA: "abcdef123456"}
+	if got := ev.RefKey(); got != "tag:v1.2.3" {
+		t.Fatalf("ref key = %q", got)
+	}
+	if got := ev.Source(); got != model.SourceTag {
+		t.Fatalf("source = %q", got)
+	}
+	if got := d.imageTag(&model.Project{}, ev); got != "v1.2.3" {
+		t.Fatalf("image tag = %q", got)
+	}
+	// A template that mentions {tag} is honoured.
+	custom := &model.Project{ImageTagTemplate: "release-{tag}-{sha}"}
+	if got := d.imageTag(custom, ev); got != "release-v1.2.3-abcdef12" {
+		t.Fatalf("custom image tag = %q", got)
+	}
+	// A PR only template cannot express a release, so the tag name wins.
+	prOnly := &model.Project{ImageTagTemplate: "pr-{number}-{sha}"}
+	if got := d.imageTag(prOnly, ev); got != "v1.2.3" {
+		t.Fatalf("pr-template image tag = %q", got)
+	}
+}
+
+func TestImageTagForTagDeployment(t *testing.T) {
+	d := &Deployer{Cfg: &config.Config{}}
+	dep := &model.Deployment{Source: model.SourceTag, HeadRef: "v2.0.0", HeadSHA: "deadbeefcafe"}
+	if got := d.imageTagFor(&model.Project{}, dep); got != "v2.0.0" {
+		t.Fatalf("tag image ref = %q", got)
+	}
+	pr := &model.Deployment{Source: model.SourcePR, PRNumber: 12, HeadSHA: "e2138026cafe"}
+	if got := d.imageTagFor(&model.Project{}, pr); got != "pr-12-e2138026" {
+		t.Fatalf("pr image ref = %q", got)
+	}
+	if got := vmNameFor(&model.Project{RepoFullName: "a/b"}, PREvent{Tag: "v2.0.0"}); got != "a-b-tag-v2-0-0" {
+		t.Fatalf("tag vm name = %q", got)
+	}
+}

@@ -191,6 +191,29 @@ func truncate(s string, n int) string {
 	return s[:n] + "..."
 }
 
+// LatestTag returns the newest tag and the commit it points at. An empty name
+// means the repository has no tags yet.
+func (g *GitHub) LatestTag(repo string) (string, string, error) {
+	path := fmt.Sprintf("/repos/%s/tags?per_page=1", repo)
+	raw, err := g.do(http.MethodGet, path, nil, "application/vnd.github+json")
+	if err != nil {
+		return "", "", err
+	}
+	var tags []struct {
+		Name   string `json:"name"`
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	if err := json.Unmarshal(raw, &tags); err != nil {
+		return "", "", err
+	}
+	if len(tags) == 0 {
+		return "", "", nil
+	}
+	return tags[0].Name, tags[0].Commit.SHA, nil
+}
+
 // BranchHeadSHA returns the head commit of a branch. A missing branch surfaces
 // as a 404 so the poller can recycle its environment.
 func (g *GitHub) BranchHeadSHA(repo, branch string) (string, error) {
