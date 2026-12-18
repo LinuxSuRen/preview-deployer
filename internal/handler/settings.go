@@ -66,6 +66,18 @@ func (h *Handler) GetSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": h.settingsPayload(c.Request.Context())})
 }
 
+// ImageCacheDetails reports what the pull-through cache holds: uptime, disk
+// usage and the repositories already fetched.
+func (h *Handler) ImageCacheDetails(c *gin.Context) {
+	if !service.ImageCacheEnabled(h.DB) {
+		fail(c, http.StatusConflict, "disabled", "镜像缓存未启用")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+	defer cancel()
+	c.JSON(http.StatusOK, gin.H{"data": h.Deployer.ImageCacheDetails(ctx)})
+}
+
 // TestOutboundProxy checks the configured egress proxy with one small request.
 func (h *Handler) TestOutboundProxy(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)

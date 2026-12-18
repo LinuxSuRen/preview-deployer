@@ -2,10 +2,15 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/LinuxSuRen/preview-deployer/internal/logger"
 )
@@ -111,4 +116,164 @@ func (d *Deployer) StopImageCache(ctx context.Context) error {
 func dockerOutput(ctx context.Context, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
 	return string(out), err
+}
+
+// CachedRepository is one repository the cache already holds.
+type CachedRepository struct {
+	Name      string   `json:"name"`
+	Tags      []string `json:"tags"`
+	TagCount  int      `json:"tag_count"`
+	SizeBytes int64    `json:"size_bytes"`
+}
+
+// ImageCacheDetails is what the settings page shows when the cache is enabled.
+type ImageCacheDetails struct {
+	Enabled      bool               `json:"enabled"`
+	Running      bool               `json:"running"`
+	Mirror       string             `json:"mirror"`
+	Uptime       string             `json:"uptime"`
+	DiskBytes    int64              `json:"disk_bytes"`
+	Repositories []CachedRepository `json:"repositories"`
+	// Truncated tells the UI that only the first repositories are listed.
+	Truncated bool   `json:"truncated"`
+	Error     string `json:"error"`
+}
+
+// maxCachedRepositories bounds how many repositories the settings page lists.
+const maxCachedRepositories = 100
+
+// maxCachedTags bounds how many tags one repository reports; a proxy cache for
+// Docker Hub accumulates hundreds of tags for a popular image.
+const maxCachedTags = 12
+
+// ImageCacheDetails inspects the running cache: uptime, disk usage and the
+// repositories it already serves. It never fails the request: a stopped or
+// missing container is reported as such.
+func (d *Deployer) ImageCacheDetails(ctx context.Context) ImageCacheDetails {
+	details := ImageCacheDetails{Mirror: d.ImageCacheMirror(), Enabled: ImageCacheEnabled(d.DB)}
+	if d.ImageCacheStatus(ctx) != "running" {
+		if details.Enabled {
+			details.Error = "缓存容器已停止"
+		} else {
+			details.Error = "缓存容器未创建"
+		}
+		return details
+	}
+	details.Running = true
+
+	if out, err := dockerOutput(ctx, "inspect", "-f", "{{.State.StartedAt}}", imageCacheContainer); err == nil {
+		if started, perr := time.Parse(time.RFC3339Nano, strings.TrimSpace(out)); perr == nil {
+			details.Uptime = time.Since(started).Round(time.Second).String()
+		}
+	}
+	if out, err := dockerOutput(ctx, "exec", imageCacheContainer, "du", "-sk", "/var/lib/registry"); err == nil {
+		details.DiskBytes = parseDuKB(out)
+	}
+
+	repos, err := d.cachedRepositories(ctx)
+	if err != nil {
+		details.Error = "读取缓存清单失败: " + err.Error()
+		return details
+	}
+	details.Repositories = repos
+	if len(repos) > maxCachedRepositories {
+		details.Repositories = repos[:maxCachedRepositories]
+		details.Truncated = true
+	}
+	return details
+}
+
+// cachedRepositories reads the registry catalog, its tags and the on-disk size of
+// each repository.
+func (d *Deployer) cachedRepositories(ctx context.Context) ([]CachedRepository, error) {
+	mirror := strings.TrimSuffix(d.ImageCacheMirror(), "/")
+	if mirror == "" {
+		return nil, fmt.Errorf("未配置镜像缓存地址")
+	}
+	catalog, err := registryJSON[struct {
+		Repositories []string `json:"repositories"`
+	}](ctx, mirror+"/v2/_catalog")
+	if err != nil {
+		return nil, err
+	}
+	sizes := d.repositorySizes(ctx)
+	out := make([]CachedRepository, 0, len(catalog.Repositories))
+	for _, name := range catalog.Repositories {
+		repo := CachedRepository{Name: name, SizeBytes: sizes[name]}
+		if tags, err := registryJSON[struct {
+			Tags []string `json:"tags"`
+		}](ctx, mirror+"/v2/"+name+"/tags/list"); err == nil {
+			repo.TagCount = len(tags.Tags)
+			if len(tags.Tags) > maxCachedTags {
+				repo.Tags = tags.Tags[:maxCachedTags]
+			} else {
+				repo.Tags = tags.Tags
+			}
+		}
+		out = append(out, repo)
+	}
+	return out, nil
+}
+
+// repositorySizes measures every repository with one du call; the registry keeps
+// each repository under its own directory.
+func (d *Deployer) repositorySizes(ctx context.Context) map[string]int64 {
+	sizes := map[string]int64{}
+	const root = "/var/lib/registry/docker/registry/v2/repositories/"
+	// One exec for every repository: a plain glob would stop at the namespace
+	// directory (repositories/library) instead of each repository below it.
+	script := "cd " + root + " && find . -mindepth 2 -maxdepth 2 -type d"
+	out, err := dockerOutput(ctx, "exec", imageCacheContainer, "sh", "-c",
+		script+` | while read -r d; do echo "$(du -sk "$d" | cut -f1) ${d#./}"; done`)
+	if err != nil {
+		return sizes
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		kb, err := strconv.ParseInt(fields[0], 10, 64)
+		if err != nil {
+			continue
+		}
+		sizes[strings.TrimPrefix(fields[1], root)] = kb * 1024
+	}
+	return sizes
+}
+
+// registryJSON fetches and decodes a registry API endpoint.
+func registryJSON[T any](ctx context.Context, url string) (T, error) {
+	var zero T
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return zero, err
+	}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: directTransport}
+	resp, err := client.Do(req)
+	if err != nil {
+		return zero, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return zero, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	var value T
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&value); err != nil {
+		return zero, err
+	}
+	return value, nil
+}
+
+// parseDuKB turns "1234\t/path" from du -sk into bytes.
+func parseDuKB(out string) int64 {
+	fields := strings.Fields(strings.TrimSpace(out))
+	if len(fields) == 0 {
+		return 0
+	}
+	kb, err := strconv.ParseInt(fields[0], 10, 64)
+	if err != nil {
+		return 0
+	}
+	return kb * 1024
 }
